@@ -1,0 +1,643 @@
+---
+title: "GRO-seq_analysis_manuscript"
+output: pdf_document
+---
+
+
+# GROseq data processing
+## Process NPC raw data for consistency with HeLa data analysis
+### Download raw NPC cell data
+1. List to download
+GSM4162860: NPC1-ExpA GRO-seq; Homo sapiens; OTHER (SRR10466082) - single - GROseq
+GSM4162860: NPC1-ExpA GRO-seq; Homo sapiens; OTHER (SRR10466083) - single - GROseq
+GSM4162861: NPC1-ExpB GRO-seq; Homo sapiens; OTHER (SRR10466084) - single - GROseq
+GSM4162861: NPC1-ExpB GRO-seq; Homo sapiens; OTHER (SRR10466085) - single - GROseq
+
+- Illumina HiSeq 2500
+- RA3
+
+GSM4779271: NPC_5mln_rep1_MTS; Homo sapiens; RNA-Seq (SRR12634527) - paired - fastGRO
+GSM4779272: NPC_5mln_rep2_MTS; Homo sapiens; RNA-Seq (SRR12634528) - paired - fastGRO
+
+GSM4779270: NPC_20mln_HPDP; Homo sapiens; RNA-Seq (SRR12634526)
+GSM4779273: NPC_1mln_MTS; Homo sapiens; RNA-Seq (SRR12634529)
+GSM4785645: NPC_1mln_rep2_MTS; Homo sapiens; RNA-Seq (SRR12650990)
+
+- Illumina NextSeq 500
+
+
+2. sratoolkit information
+https://github.com/ncbi/sra-tools/wiki/08.-prefetch-and-fasterq-dump
+
+
+3. Data processing workflow reference
+https://pmc.ncbi.nlm.nih.gov/articles/PMC5502525/#S62
+Adaptor sequences (RA3): TGGAATTCTCGGGTGCCAAGG
+
+https://github.com/Danko-Lab/proseq2.0/blob/master/proseq2.0.bsh
+filter out low quality (q=20) base and keep read length >=15 after trimming
+
+```{bash sra download}
+# Append the path to the binaries to the PATH enrivonment
+export PATH=$PWD/sratoolkit.3.2.1-ubuntu64/bin:$PATH
+
+# Test the tookit is functional
+fastq-dump --stdout -X 2 SRR390728
+
+
+# set current directory to the file-saving directory
+cd /nfs/serena/reference/GROseq_reference_for_sajad/fastq
+
+vdb-config --prefetch-to-cwd
+
+prefetch SRR10466082 SRR10466083 SRR10466084 SRR10466085 SRR12634527 SRR12634528
+fasterq-dump SRR10466082 SRR10466083 SRR10466084 SRR10466085 SRR12634527 SRR12634528
+
+prefetch SRR12634526 SRR12634529 SRR12650990
+fasterq-dump SRR12634526 SRR12634529 SRR12650990
+```
+
+### fastqc
+```{bash}
+mkdir /nfs/serena/reference/GROseq_reference_for_sajad/fastqc
+WORKINGDIR=/nfs/serena/reference/GROseq_reference_for_sajad/fastq
+
+
+for name in SRR10466082 SRR10466083 SRR10466084 SRR10466085 SRR12634527 SRR12634528
+
+do
+i=$(find $WORKINGDIR -type f | grep ".fastq$" | grep $name)
+
+fastqc -o /nfs/serena/reference/GROseq_reference_for_sajad/fastqc/ ${i}
+
+done
+
+```
+
+### Trimming
+```{bash Trimming}
+
+mkdir /nfs/serena/reference/GROseq_reference_for_sajad/trimmed
+
+WORKINGDIR=/nfs/serena/reference/GROseq_reference_for_sajad/fastq
+
+ADAPT_RA3=TGGAATTCTCGGGTGCCAAGG
+ADAPT_TRUSEQ_R1=AGATCGGAAGAGCACACGTCTGAACTCCAGTCA
+ADAPT_TRUSEQ_R2=AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT
+
+# For single-end GRO-seq
+for name in SRR10466082 SRR10466083 SRR10466084 SRR10466085
+
+do
+i=$(find $WORKINGDIR -type f | grep ".fastq$" | grep ${name} | rev | cut -c 7-| rev | sort | uniq)
+
+
+cutadapt --minimum-length 15 -q 20 --cores=10 -e 0.1 -a ${ADAPT_RA3} -o /nfs/serena/reference/GROseq_reference_for_sajad/trimmed/$(basename ${i}).fastq.gz ${i}.fastq > /nfs/serena/reference/GROseq_reference_for_sajad/trimmed/$(basename ${i}).txt
+
+done
+
+
+# For paired-end GRO-seq
+SRR12634527 SRR12634528 
+for name in SRR12634526 SRR12634529 SRR12650990
+
+do
+i=$(find $WORKINGDIR -type f | grep ".fastq$" | grep ${name} | rev | cut -c 7-| rev | sort | uniq)
+
+
+cutadapt --minimum-length 15 --nextseq-trim=20 --cores=10 -e 0.1 -a ${ADAPT_TRUSEQ_R1} -A ${ADAPT_TRUSEQ_R2} -o /nfs/serena/reference/GROseq_reference_for_sajad/trimmed/${name}_1.fastq.gz -p /nfs/serena/reference/GROseq_reference_for_sajad/trimmed/${name}_2.fastq.gz ${WORKINGDIR}/${name}_1.fastq ${WORKINGDIR}/${name}_2.fastq > /nfs/serena/reference/GROseq_reference_for_sajad/trimmed/${name}.txt
+
+done
+
+```
+
+### Align
+Alignment options and reference:
+1. STAR (better for transcriptome)
+https://pmc.ncbi.nlm.nih.gov/articles/PMC7702699/#SD1
+
+2. bowtie2 (faster and suitable for small RNAseq data)
+https://pmc.ncbi.nlm.nih.gov/articles/PMC7427568/#R28
+
+Comparison
+https://synapse.patsnap.com/article/how-to-choose-between-bowtie-bwa-and-star-for-read-alignment
+
+Decided to use STAR to align with standard RNAseq data workflow
+
+
+```{bash STAR build Drosophila index}
+
+mkdir /nfs/serena/reference/RNAseq_index_BDGP6.54
+ cd /nfs/serena/reference/
+ wget https://ftp.ensembl.org/pub/release-115/gtf/drosophila_melanogaster/Drosophila_melanogaster.BDGP6.54.115.gtf.gz
+ gunzip Drosophila_melanogaster.BDGP6.54.dna.toplevel.fa.gz
+ 
+ wget https://ftp.ensembl.org/pub/release-115/fasta/drosophila_melanogaster/dna/Drosophila_melanogaster.BDGP6.54.dna.toplevel.fa.gz
+ gunzip Drosophila_melanogaster.BDGP6.54.115.gtf.gz
+
+# scale down the length (bases) of the SA pre-indexing string for smaller drosophila genome
+STAR --runThreadN 10 \
+--runMode genomeGenerate \
+--genomeDir /nfs/serena/reference/RNAseq_index_BDGP6.54 \
+--genomeFastaFiles /nfs/serena/reference/Drosophila_melanogaster.BDGP6.54.dna.toplevel.fa \
+--sjdbGTFfile /nfs/serena/reference/Drosophila_melanogaster.BDGP6.54.115.gtf \
+--sjdbOverhang 99 \
+--genomeSAindexNbases 12
+
+
+```
+
+
+```{bash Alignment}
+
+mkdir /nfs/serena/reference/GROseq_reference_for_sajad/bamfiles
+WORKINGDIR=/nfs/serena/reference/GROseq_reference_for_sajad/trimmed
+
+# Map to hg38
+# For single end data
+SRR10466084 SRR10466085
+for name in SRR10466082 SRR10466083 
+
+do
+
+i=$(find $WORKINGDIR -type f | grep "fastq" | grep ${name} | rev | cut -c 10-| rev | sort | uniq)
+
+STAR --runMode alignReads \
+--genomeDir /nfs/serena/reference/RNAseq_index_hg38 \
+--readFilesIn $WORKINGDIR/$(basename ${i}).fastq.gz \
+--readFilesCommand gunzip -c \
+--outFileNamePrefix /nfs/serena/reference/GROseq_reference_for_sajad/bamfiles/$(basename ${i}) \
+--outSAMtype BAM SortedByCoordinate \
+--outSAMunmapped Within \
+--outSAMattributes Standard \
+–-quantMode TranscriptomeSAM \
+–-runThreadN 30 \
+–-twopassMode Basic \
+–-twopass1readsN 60000000
+
+done
+
+
+# for pair-end data
+SRR12634527 SRR12634528 SRR12634526
+
+for name in SRR12634529 SRR12650990
+
+do
+i=$(find $WORKINGDIR -type f | grep "fastq" | grep ${name} | rev | cut -c 12- | rev | sort | uniq)
+
+
+STAR --runMode alignReads \
+--genomeDir /nfs/serena/reference/RNAseq_index_hg38 \
+--readFilesIn $WORKINGDIR/$(basename ${i})_1.fastq.gz $WORKINGDIR/$(basename ${i})_2.fastq.gz \
+--readFilesCommand gunzip -c \
+--outFileNamePrefix /nfs/serena/reference/GROseq_reference_for_sajad/bamfiles/$(basename ${i}) \
+--outSAMtype BAM SortedByCoordinate \
+--outSAMunmapped Within \
+--outSAMattributes Standard \
+--quantMode TranscriptomeSAM \
+--runThreadN 20 \
+--twopassMode Basic \
+--twopass1readsN 60000000
+
+done
+
+
+
+# Map to BDGP6.54
+# Map to hg38
+# For single end data
+SRR10466082 SRR10466083 SRR10466084 SRR10466085
+for name in SRR10466085
+
+do
+
+i=$(find $WORKINGDIR -type f | grep "fastq" | grep ${name} | rev | cut -c 10-| rev | sort | uniq)
+
+STAR --runMode alignReads \
+--genomeDir /nfs/serena/reference/RNAseq_index_BDGP6.54 \
+--readFilesIn $WORKINGDIR/$(basename ${i}).fastq.gz \
+--readFilesCommand gunzip -c \
+--outFileNamePrefix /nfs/serena/reference/GROseq_reference_for_sajad/bamfiles/$(basename ${i})_BDGP6.54_ \
+--outSAMtype BAM SortedByCoordinate \
+--outSAMunmapped Within \
+--outSAMattributes Standard \
+--quantMode TranscriptomeSAM \
+--runThreadN 20 \
+--twopassMode Basic \
+--twopass1readsN 60000000
+
+done
+
+
+# for pair-end data
+SRR12634527 SRR12634528 SRR12634526 
+for name in SRR12634529 SRR12650990
+
+do
+i=$(find $WORKINGDIR -type f | grep "fastq" | grep ${name} | rev | cut -c 12-| rev | sort | uniq)
+
+STAR --runMode alignReads \
+--genomeDir /nfs/serena/reference/RNAseq_index_BDGP6.54 \
+--readFilesIn $WORKINGDIR/$(basename ${i})_1.fastq.gz $WORKINGDIR/$(basename ${i})_2.fastq.gz \
+--readFilesCommand gunzip -c \
+--outFileNamePrefix /nfs/serena/reference/GROseq_reference_for_sajad/bamfiles/$(basename ${i})_BDGP6.54_ \
+--outSAMtype BAM SortedByCoordinate \
+--outSAMunmapped Within \
+--outSAMattributes Standard \
+--quantMode TranscriptomeSAM \
+--runThreadN 20 \
+--twopassMode Basic \
+--twopass1readsN 60000000
+
+done
+
+```
+
+
+
+### Generate TSS and TES region of interest
+
+```{Bash new iN gene list - cleaned}
+mkdir /nfs/serena/reference/GROseq_reference_for_sajad/bed_NPC_ers_new
+
+cp /nfs/esemenza/LAD-human-neurogenesis/elongation/NPC-iN/bed/*.bed /nfs/serena/reference/GROseq_reference_for_sajad/bed_NPC_ers_new
+
+dir=/nfs/serena/reference/GROseq_reference_for_sajad/bed_NPC_ers_new
+
+
+# Separate positive and negative strand bed files and removed genes with less than 400 bp length
+for bed in ${dir}/NPC*genes.bed
+do
+awk 'BEGIN { OFS="\t" } $6=="-" {print $0, $3-$2}' $bed | awk 'BEGIN { OFS="\t" } $7>400 {print $0}' > /nfs/serena/reference/GROseq_reference_for_sajad/bed_NPC_ers_new/$(basename $bed | rev | cut -c 5- | rev)_neg-strandinfo-cleaned.bed
+
+awk 'BEGIN { OFS="\t" } $6=="+" {print $0, $3-$2}' $bed | awk 'BEGIN { OFS="\t" } $7>400 {print $0}' > /nfs/serena/reference/GROseq_reference_for_sajad/bed_NPC_ers_new/$(basename $bed | rev | cut -c 5- | rev)_pos-strandinfo-cleaned.bed
+ 
+done
+
+
+# Create TSS +/- 150 bp files
+dir=/nfs/serena/reference/GROseq_reference_for_sajad/bed_NPC_ers_new
+
+for bed in ${dir}/*pos-strandinfo-cleaned.bed
+do
+awk 'BEGIN { OFS="\t" } {print $1,$2-150, $2+150, $4, $5, $6, $7}' $bed > ${dir}/$(basename $bed | rev | cut -c 5- | rev)-TSS150.bed
+done
+
+for bed in ${dir}/*neg-strandinfo-cleaned.bed
+do
+awk 'BEGIN { OFS="\t" } {print $1,$3-150, $3+150, $4, $5, $6, $7}' $bed > ${dir}/$(basename $bed | rev | cut -c 5- | rev)-TSS150.bed
+done
+
+
+for bed in $(find ${dir}/*strandinfo-cleaned.bed -type f | rev | cut -c 28- | rev | uniq)
+do
+
+cat ${dir}/$(basename $bed)_neg-strandinfo-cleaned-TSS150.bed ${dir}/$(basename $bed)_pos-strandinfo-cleaned-TSS150.bed > ${dir}/$(basename $bed)_strandinfo-cleaned-TSS150.bed
+
+done
+
+
+# Create TSS+300-TES files, genes with gene body shorter than 300 bp are removed
+dir=/nfs/serena/reference/GROseq_reference_for_sajad/bed_NPC_ers_new
+ 
+for bed in ${dir}/*pos-strandinfo-cleaned.bed
+do
+awk 'BEGIN { OFS="\t" } {print $1, $2+300, $3, $4, $5, $6, $7}' $bed > ${dir}/$(basename $bed | rev | cut -c 5- | rev)-TSS300TES.bed
+done
+
+for bed in ${dir}/*neg-strandinfo-cleaned.bed
+do
+awk 'BEGIN { OFS="\t" } {print $1, $2, $3-300, $4, $5, $6, $7}' $bed > ${dir}/$(basename $bed | rev | cut -c 5- | rev)-TSS300TES.bed
+done
+
+
+for bed in $(find ${dir}/*strandinfo-cleaned.bed -type f | rev | cut -c 28- | rev | uniq)
+do
+
+cat ${dir}/$(basename $bed)_neg-strandinfo-cleaned-TSS300TES.bed ${dir}/$(basename $bed)_pos-strandinfo-cleaned-TSS300TES.bed > ${dir}/$(basename $bed)_strandinfo-cleaned-TSS300TES.bed
+
+done
+
+```
+
+### Calculate signal over region
+```{Bash bedtools coverage - NPC}
+
+WORKINGDIR=/nfs/serena/reference/GROseq_reference_for_sajad/bamfiles/
+mkdir /nfs/serena/reference/GROseq_reference_for_sajad/coverage/
+
+dirR=/nfs/serena/bed/labshared/Biv_genes_es
+dirRH=/nfs/serena/reference/GROseq_reference_for_sajad/bed_NPC_ers_new
+dirO=/nfs/serena/reference/GROseq_reference_for_sajad/coverage
+
+# TSS150
+
+for cat in TSS150 TSS300TES
+do
+for strand in for rev
+do
+for i in $(find $WORKINGDIR -type f | grep "sortedByCoord.out.${strand}.bam$" | grep "NPC" | grep "20mln" | grep -v BDGP6.54)
+do
+for region in biv K4mono K27mono LAD_all LAD_biv LAD_K4mono LAD_K27mono LAD_neither interLAD_biv interLAD_K4mono interLAD_K27mono interLAD_all
+do
+
+markH1=NPC_${region}.genes_strandinfo-cleaned-${cat}.bed
+name=$(basename ${i} | rev | cut -c 33- | rev)_${region}_${cat}
+
+bedtools coverage -a ${dirRH}/${markH1} -b ${i} > ${dirO}/${name}_${strand}-strand.txt
+
+done
+done
+done
+done
+
+```
+## Figure plotting
+### Figure ED10b
+```{r plotting LAD-sep}
+
+sourcePath = ("/nfs/serena/reference/GROseq_reference_for_sajad/coverage/")
+outPath = ("/nfs/serena/reference/GROseq_reference_for_sajad/coverage/summary_files/NPC/")
+
+dir.create(outPath)
+
+samplename = "GRO-NPC-20mlnA"
+histname = c("LAD_all",
+             "interLAD_all",
+             "LAD_biv",
+             "interLAD_biv",
+             "LAD_K4mono",
+             "interLAD_K4mono",
+             "LAD_K27mono",
+             "interLAD_K27mono")
+pseudo = 0.001
+df <- data.frame()
+for (hist in histname){
+  read.table(paste0(sourcePath, samplename, "_", hist, "_TSS150_for-strand.txt"),
+           header = F,
+           sep = "\t") -> t1
+  subset(t1, V6 == "+", select = c("V4", "V5", "V8", "V10")) -> t1_sub
+  
+  read.table(paste0(sourcePath, samplename, "_", hist, "_TSS150_rev-strand.txt"),
+           header = F,
+           sep = "\t") -> t2
+  subset(t1, V6 == "-", select = c("V4", "V5", "V8", "V10")) -> t2_sub
+  
+  rbind(t1_sub, t2_sub) -> t_sub
+  
+  read.table(paste0(sourcePath, samplename, "_", hist, "_TSS300TES_for-strand.txt"),
+           header = F,
+           sep = "\t") -> g1
+  subset(g1, V6 == "+", select = c("V4", "V5", "V8", "V10")) -> g1_sub
+  
+  read.table(paste0(sourcePath, samplename, "_", hist, "_TSS300TES_rev-strand.txt"),
+           header = F,
+           sep = "\t") -> g2
+  subset(g1, V6 == "-", select = c("V4", "V5", "V8", "V10")) -> g2_sub
+  
+  rbind(g1_sub, g2_sub) -> g_sub
+  
+  merge(t_sub, g_sub, by.x = "V5", by.y = "V5") -> subdf
+  subdf[, -5] -> subdf
+  cbind(subdf,
+        subdf[, 3]/subdf[, 4],
+        subdf[, 5]/subdf[, 6],
+        subdf[, 3]/subdf[, 4]*1000,
+        subdf[, 5]/subdf[, 6]*1000) -> subdf
+  cbind(subdf,
+        (subdf[, 3]+pseudo)/(subdf[, 5]+pseudo),
+        (subdf[, 7]+pseudo)/(subdf[, 8]+pseudo),
+        log(subdf[, 9]+pseudo),
+        log(subdf[, 10]+pseudo),
+        log((subdf[, 7]+pseudo)/(subdf[, 8]+pseudo)),
+        rep(hist, length(subdf[, 1]))
+        ) -> subdf
+  rbind(df, subdf) -> df
+}
+
+colnames(df) <- c("GeneID",
+                  "Name",
+                  "TSS_counts",
+                  "TSS_length",
+                  "Genebody_counts",
+                  "Genebody_length",
+                  "TSS_density",
+                  "Genebody_density",
+                  "TSS_density_perKb",
+                  "Genebody_density_perKb",
+                  "Ratio_counts",
+                  "Ratio_density",
+                  "log10(TSS_density_perKb)",
+                  "log10(Genebody_density_perKb)",
+                  "log10(Ratio_density)",
+                  "Category")
+
+df$TSS_counts <- as.numeric(df$TSS_counts)
+df$Genebody_counts <- as.numeric(df$Genebody_counts)
+
+df$TSS_density <- as.numeric(df$TSS_density)
+df$Genebody_density <- as.numeric(df$Genebody_density)
+
+df$TSS_density_perKb <- as.numeric(df$TSS_density_perKb)
+df$Genebody_density_perKb <- as.numeric(df$Genebody_density_perKb)
+
+df$Ratio_counts <- as.numeric(df$Ratio_counts)
+df$Ratio_density <- as.numeric(df$Ratio_density)
+
+df$`log10(TSS_density_perKb)` <- as.numeric(df$`log10(TSS_density_perKb)`)
+df$`log10(Genebody_density_perKb)` <- as.numeric(df$`log10(Genebody_density_perKb)`)
+
+df$Category <- factor(df$Category,
+                      level = histname)
+
+write.csv(df, file = paste0(outPath, samplename, "_LAD-sep_counts.csv"))
+
+
+# quantile function
+fun_median <- function(x){
+  return(data.frame(y=median(x),label=round(median(x,na.rm=T), digits = 2)))}
+
+fun_quantile <- function(x){
+  return(data.frame(y=quantile(x, probs = c(.25, .75)),label=round(quantile(x, probs = c(.25, .75)), digit = 2)))}
+
+
+# *FIG6b* Plot density - TSS filtered, removed genes that has no reads TSS* / log10 ####
+
+## TSS_density_perKb
+which(df$TSS_counts == 0) -> rm
+df[-rm, ] -> df_plot_out
+
+which(detect_outlier(df_plot_out$TSS_density_perKb) == T) -> outlier
+df_plot_out[-outlier, ] -> df_plot
+
+my_comparisons = list(c(histname[1], histname[2]),
+                      c(histname[3], histname[4]),
+                      c(histname[5], histname[6]),
+                      c(histname[7], histname[8]))
+
+# Original
+ggplot(df_plot, aes(x=Category, y=TSS_density_perKb, fill = Category)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+      plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "white",
+                             "#4a7dbb",
+                             "#4a7dbb",
+                             "#c3c1c7",
+                             "#c3c1c7",
+                             "#edb356",
+                             "#edb356")) +
+  ylim(0, 50) +
+  geom_signif(data=df_plot,
+              stat = "signif",
+              comparisons = my_comparisons,
+              map_signif_level = F,
+              y_position = rep(47, 4),
+              test = wilcox.test)
+  #stat_summary(fun.y = median, geom="point",colour="darkred", size = 2) +
+  #stat_summary(fun.data = fun_median, geom="text", vjust=-1, size = 2) +
+  #stat_summary(fun.data = fun_quantile, geom="text", vjust=2, size = 2)
+
+  #facet_wrap(~ Hist, scales = "free_x")
+
+  ggsave(paste0(outPath, samplename, "_LAD-sep_TSS_density_perKb_rm0TSS.pdf"),
+       width = 20, height = 15, units = "cm")
+
+# Exact pvalue
+pairwise.wilcox.test(df_plot$TSS_density_perKb, df_plot$Category, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4)
+  return(formatted)
+})
+
+ggplot(df_plot, aes(x=Category, y=TSS_density_perKb, fill = Category)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+      plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "white",
+                             "#4a7dbb",
+                             "#4a7dbb",
+                             "#c3c1c7",
+                             "#c3c1c7",
+                             "#edb356",
+                             "#edb356")) +
+  ylim(0, 50) +
+  geom_signif(data=df_plot,
+              comparisons = my_comparisons,
+              annotations = p_values,
+              y_position = rep(47, 4))
+  #stat_summary(fun.y = median, geom="point",colour="darkred", size = 2) +
+  #stat_summary(fun.data = fun_median, geom="text", vjust=-1, size = 2) +
+  #stat_summary(fun.data = fun_quantile, geom="text", vjust=2, size = 2)
+
+  #facet_wrap(~ Hist, scales = "free_x")
+
+  ggsave(paste0(outPath, samplename, "_LAD-sep_TSS_density_perKb_rm0TSS_pval.pdf"),
+       width = 20, height = 15, units = "cm")
+  
+
+# Number of genes
+  
+data.frame() -> number
+for (category in histname) {
+  length(which(df_plot$Category == category)) -> gene_numbers
+  cbind(category, gene_numbers) -> n
+  rbind(number, n) -> number
+}
+write.csv(number, paste0(outPath, samplename, "_LAD-sep_TSS_density_perKb_rm0TSS_numbers.csv"))
+
+
+data.frame() -> number
+for (category in histname) {
+  length(which(df_plot_out$Category == category)) -> gene_numbers
+  cbind(category, gene_numbers) -> n
+  rbind(number, n) -> number
+}
+write.csv(number, paste0(outPath, samplename, "_LAD-sep_TSS_density_perKb_rm0TSS_numbers_withoutliers.csv"))
+  
+
+  
+# *FIG6b* Plot density - genebody filtered, removed genes that has no reads at gene body* \ log10 ####
+
+## genebody density
+which(df$Genebody_counts == 0) -> rm
+df[-rm, ] -> df_plot
+
+which(detect_outlier(df_plot$Genebody_density_perKb) == T) -> outlier
+df_plot[-outlier, ] -> df_plot
+  
+my_comparisons = list(c(histname[1], histname[2]),
+                      c(histname[3], histname[4]),
+                      c(histname[5], histname[6]),
+                      c(histname[7], histname[8]))
+# Original
+ggplot(df_plot, aes(x=Category, y=Genebody_density_perKb, fill = Category)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+      plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "white",
+                             "#4a7dbb",
+                             "#4a7dbb",
+                             "#c3c1c7",
+                             "#c3c1c7",
+                             "#edb356",
+                             "#edb356")) +
+  ylim(0, 20) +
+  geom_signif(data=df_plot,
+              stat = "signif",
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = rep(15, 4),
+              test = wilcox.test)
+  
+
+  ggsave(paste0(outPath, samplename, "_LAD-sep_genebody_density_perKb_rm0genebody.pdf"),
+       width = 20, height = 15, units = "cm")
+
+# Exact pvalue
+pairwise.wilcox.test(df_plot$Genebody_density_perKb, df_plot$Category, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_plot, aes(x=Category, y=Genebody_density_perKb, fill = Category)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+      plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "white",
+                             "#4a7dbb",
+                             "#4a7dbb",
+                             "#c3c1c7",
+                             "#c3c1c7",
+                             "#edb356",
+                             "#edb356")) +
+  ylim(0, 20) +
+  geom_signif(data=df_plot,
+              comparisons = my_comparisons,
+              annotations = p_values,
+              y_position = rep(15, 4))
+
+  ggsave(paste0(outPath, samplename, "_LAD-sep_genebody_density_perKb_rm0genebody_pval.pdf"),
+       width = 20, height = 15, units = "cm")
+  
+  
+```
+
+Note that the `echo = FALSE` parameter was added to the code chunk to prevent printing of the R code that generated the plot.

@@ -1,0 +1,4813 @@
+---
+title: "RNAseq_analysis"
+output:
+  html_notebook: default
+  pdf_document: default
+---
+
+Source code for data analysis in the manuscript (Ahanger_Semenza_Zhang_Nature)
+
+RNAseq data
+# GW RNAseq data processing
+
+File location: 1. gocart/Shen_lab/RNA 2. gocart/cjzhang/RNAseq/usftp21.novogene.com
+
+```{bash set up file location}
+dir=GW_sajad_RNAseq
+
+mkdir /nfs/serena/trimmed/${dir}_m50
+mkdir /nfs/serena/trimmed/${dir}_m50/logfiles
+mkdir /nfs/serena/bamfiles/${dir}
+mkdir /nfs/serena/bigwig/${dir}
+mkdir /nfs/serena/featureCounts/${dir}
+mkdir /nfs/serena/rsem/${dir}
+
+
+
+```
+
+```{bash Trim}
+
+WORKINGDIR=/media/data7/gocart_data/cjzhang/RNAseq/usftp21.novogene.com/01.RawData/
+
+for i in $(find $WORKINGDIR -type f | grep "fq.gz" | rev| cut -c 9-| rev | sort | uniq | grep -v "Undetermined")
+
+do
+
+cutadapt --minimum-length 50 --nextseq-trim=20 --cores=10 -a AGATCGGAAGAGCACACGTCTGAACTCCAGTCA -A AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT -o /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_1.fastq.gz -p /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_2.fastq.gz ${i}_1.fq.gz ${i}_2.fq.gz > /nfs/serena/trimmed/${dir}_m50/logfiles/$(basename ${i}).txt
+
+done
+
+
+WORKINGDIR=/media/data7/gocart_data/Shen_lab/RNA/
+
+for i in $(find $WORKINGDIR -type f | grep "fastq.gz" | rev | cut -c 17-| rev | sort | uniq | grep -v "Undetermined")
+
+do
+
+cutadapt --minimum-length 50 --nextseq-trim=20 --cores=10 -a AGATCGGAAGAGCACACGTCTGAACTCCAGTCA -A AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT -o /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_1.fastq.gz -p /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_2.fastq.gz ${i}_R1_001.fastq.gz ${i}_R2_001.fastq.gz > /nfs/serena/trimmed/${dir}_m50/logfiles/$(basename ${i}).txt
+
+done
+
+```
+
+```{bash Alignment}
+
+WORKINGDIR=/nfs/serena/trimmed/${dir}_m50
+
+# Map to hg38
+for i in $(find $WORKINGDIR -type f | grep "fastq" | grep "CKDL23" | rev | cut -c 12-| rev | sort | uniq)
+
+do
+
+STAR --runMode alignReads \
+--genomeDir /nfs/serena/reference/RNAseq_index_hg38 \
+--runThreadN 20 \
+--readFilesIn /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_1.fastq.gz /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_2.fastq.gz \
+--outFileNamePrefix /nfs/serena/bamfiles/${dir}/$(basename ${i} | rev | cut -c 31-| rev) \
+--outSAMtype BAM SortedByCoordinate \
+--outSAMunmapped Within \
+--outSAMattributes Standard \
+--readFilesCommand gunzip -c \
+--quantMode TranscriptomeSAM
+
+done
+
+
+WORKINGDIR=/nfs/serena/trimmed/${dir}_m50
+
+for i in $(find $WORKINGDIR -type f | grep "fastq" | grep -v "CKDL23" | rev | cut -c 12-| rev | sort | uniq)
+
+do
+
+STAR --runMode alignReads \
+--genomeDir /nfs/serena/reference/RNAseq_index_hg38 \
+--runThreadN 20 \
+--readFilesIn /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_1.fastq.gz /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_2.fastq.gz \
+--outFileNamePrefix /nfs/serena/bamfiles/${dir}/$(basename ${i} | rev | cut -c 10-| rev) \
+--outSAMtype BAM SortedByCoordinate \
+--outSAMunmapped Within \
+--outSAMattributes Standard \
+--readFilesCommand gunzip -c \
+--quantMode TranscriptomeSAM
+
+done
+
+```
+
+```{bash featureCounts}
+
+dir=GW_sajad_RNAseq
+WORKINGDIR=/nfs/serena/bamfiles/${dir}
+
+for i in $(find $WORKINGDIR -type f | grep "sortedByCoord.out.bam$")
+
+do
+featureCounts -T 4 -s 2 -p --countReadPairs \
+  -a /nfs/serena/reference/gencode.v47.primary_assembly.annotation.gtf \
+  -o /nfs/serena/featureCounts/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_featurecounts.txt \
+${i}
+
+cut -f1,7,8,9,10,11,12 /nfs/serena/featureCounts/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_featurecounts.txt > /nfs/serena/featureCounts/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_featurecounts_countsonly.txt
+
+done
+
+```
+
+```{bash RSEM}
+# Switch to gocart env
+
+WORKINGDIR=/nfs/serena/bamfiles/${dir}
+#outpref=/nfs/serena/rsem/test;
+
+#resmidx=/nfs/serena/reference/RNAseq_index_hg38_rsem
+
+for bam in $(find $WORKINGDIR | grep "Aligned.toTranscriptome.out.bam" | grep -v "Undeterm")
+
+do
+
+rsem-calculate-expression --bam \
+--sort-bam-by-coordinate \
+-p 20 \
+--strandedness reverse \
+--paired-end \
+${bam} \
+/nfs/serena/reference/RNAseq_index_hg38_rsem \
+/nfs/serena/rsem/$(basename ${bam} | rev | cut -c 25- | rev)
+
+done
+
+```
+
+```{bash bamcoverage}
+
+# Switch to gocart env
+# bamCoverage
+
+dir=GW_sajad_RNAseq
+WORKINGDIR=/nfs/serena/bamfiles/${dir}
+
+for i in $(find $WORKINGDIR -type f | grep "sortedByCoord.out.bam$" | grep "XC")
+
+do
+
+samtools index ${i}
+bamCoverage -p 10 --filterRNAstrand forward -b ${i} -o /nfs/serena/bigwig/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_foward_coverage.bw
+
+bamCoverage -p 10 --filterRNAstrand reverse -b ${i} -o /nfs/serena/bigwig/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_reverse_coverage.bw
+
+done
+
+```
+
+```{r Process RSEM output}
+
+############## Transcript information file using rsem output ###############################
+# sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/featureCounts/250303_sajad_RNAseq/")
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/rsem/GW_sajad_RNAseq/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+dir.create(sourcePath, showWarnings = FALSE)
+dir.create(outPath, showWarnings = FALSE)
+
+
+read.csv(paste0(sourcePath, "SampleList.csv")) -> sampleList
+as.vector(sampleList$Sample.name.for.demultiplexing) -> sample
+
+# 1. Expressed isoform numbers for each gene
+
+
+n=1
+read.table(paste0(sourcePath, sampleList$Sample.name.for.demultiplexing[n], "Aligned.isoforms.results"),
+             header = T) -> s
+  subset(s, IsoPct > 0) -> s
+  glist <- s$gene_id[!duplicated(s$gene_id)]
+  
+  df <- data.frame()
+  for (gene in glist) {
+    length(which(s$gene_id == gene)) -> l
+    cbind(gene, l) -> t
+    rbind(df, t) -> df
+  }
+  colnames(df) <- c("geneid", sampleList$Sample.label[n])
+  df -> df2
+
+for (n in 1:23) {
+  read.table(paste0(sourcePath, sampleList$Sample.name.for.demultiplexing[n], "Aligned.isoforms.results"),
+             header = T) -> s
+  subset(s, IsoPct > 0) -> s
+  glist <- s$gene_id[!duplicated(s$gene_id)]
+  
+  df <- data.frame()
+  for (gene in glist) {
+    length(which(s$gene_id == gene)) -> l
+    cbind(gene, l) -> t
+    rbind(df, t) -> df
+  }
+  colnames(df) <- c("geneid", sampleList$Sample.label[n])
+  merge(df, df2,
+        by.x = "geneid",
+        by.y = "geneid") -> df2
+}
+
+
+df2[, -25] -> df2
+write.csv(df2, file = paste0(outPath, "expressed_isoform_numbers.csv"))
+
+read.csv(paste0(outPath, "expressed_isoform_numbers.csv"), header = T) -> isoform_numbers
+
+
+# 2. Expressed transcript length for each genes
+
+n=1
+read.table(paste0(sourcePath, sampleList$Sample.name.for.demultiplexing[n], "Aligned.isoforms.results"),
+             header = T) -> s
+subset(s, IsoPct > 0) -> s
+glist <- s$gene_id[!duplicated(s$gene_id)]
+  
+df <- data.frame()
+for (gene in glist) {
+  subset(s, gene_id == gene) -> sub
+  sum(sub$length*sub$IsoPct/100) -> l
+  cbind(gene, l) -> t
+  rbind(df, t) -> df
+}
+colnames(df) <- c("geneid", sampleList$Sample.label[n])
+df -> df2
+
+for (n in 1:23) {
+  read.table(paste0(sourcePath, sampleList$Sample.name.for.demultiplexing[n], "Aligned.isoforms.results"),
+             header = T) -> s
+  subset(s, IsoPct > 0) -> s
+  glist <- s$gene_id[!duplicated(s$gene_id)]
+    
+  df <- data.frame()
+  for (gene in glist) {
+    subset(s, gene_id == gene) -> sub
+    sum(sub$length*sub$IsoPct/100) -> l
+    cbind(gene, l) -> t
+    rbind(df, t) -> df
+  }
+  colnames(df) <- c("geneid", sampleList$Sample.label[n])
+  merge(df, df2,
+        by.x = "geneid",
+        by.y = "geneid") -> df2
+}
+
+df2[, -25] -> df2
+write.csv(df2, file = paste0(outPath, "expressed_isoform_weighted_length.csv"))
+
+
+
+############## gene TPM file using rsem output ###############################
+# sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/featureCounts/250303_sajad_RNAseq/")
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/rsem/GW_sajad_RNAseq/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+dir.create(sourcePath, showWarnings = FALSE)
+dir.create(outPath, showWarnings = FALSE)
+
+library(pheatmap)
+library(RColorBrewer)
+
+read.csv(paste0(sourcePath, "SampleList.csv")) -> sampleList
+as.vector(sampleList$Sample.name.for.demultiplexing) -> sample
+
+
+n=sample[1]
+read.table(paste0(sourcePath, n, "Aligned.genes.results"),
+           header = T) -> t
+
+for (n in sample) {
+  read.table(paste0(sourcePath, n, "Aligned.genes.results"),
+             header = T) -> s
+  s[, c(1,6)] -> s
+  c("gene_id", paste0(n, "_TPM")) -> colnames(s)
+  merge(t, s, by =  "gene_id") -> t
+  
+}
+
+
+t[, -c(2:7)] -> t
+paste0(sampleList$Sample.label, "_TPM") -> colnames(t)[2:24]
+write.csv(t, file = paste0(outPath, "TPM.csv"))
+
+
+# Generate count files
+
+for (n in sample) {
+  read.table(paste0(sourcePath, n, "Aligned.genes.results"),
+             header = T) -> s
+  s[, c(1,5)] -> s
+  c("gene_id", paste0(n, "_ExpectedCount")) -> colnames(s)
+  merge(t, s, by =  "gene_id") -> t
+  
+}
+
+
+t[, -c(2:7)] -> t
+paste0(sampleList$Sample.label, "_ExpectedCount") -> colnames(t)[2:24]
+write.csv(t, file = paste0(outPath, "ExpectedCount.csv"))
+
+```
+
+```{r Process featureCount output}
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/featureCounts/GW_sajad_RNAseq/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+dir.create(sourcePath, showWarnings = FALSE)
+dir.create(outPath, showWarnings = FALSE)
+
+n=sample[1]
+read.table(paste0(sourcePath, n, "Aligned_featurecounts_countsonly.txt"),
+           header = T) -> t
+
+for (n in sample) {
+  read.table(paste0(sourcePath, n, "Aligned_featurecounts_countsonly.txt"),
+             header = T) -> s
+  c("Geneid", n) -> colnames(s)
+  merge(t, s, by = "Geneid") -> t
+  
+}
+
+t[, -2] -> t
+paste0(sampleList$Sample.label, "_ReadCount") -> colnames(t)[2:24]
+
+write.csv(t, file = paste0(outPath, "ReadCount.csv"))
+
+```
+
+```{r Annotate readcount and TPM file}
+
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+#annotate file "readcount"
+#install.packages("BiocManager")
+library(BiocManager)
+
+#BiocManager::install("biomaRt")
+
+#If not working, try downgrade dbplyr
+#install.packages("devtools")
+#devtools::install_version("dbplyr", version = "2.3.4")
+
+library(biomaRt)
+library(rje)
+
+# Read count file - featureCount
+read.csv(paste0(outPath, "ReadCount.csv"), header = T) -> readCount
+readCount[, -1] -> readCount
+readCount$Geneid -> ID
+
+
+# Build ID conversion file
+Sys.setenv("http_proxy" = "http://my.proxy.org:9999")
+
+ensembl <- useMart("ensembl")
+ensembl <- useDataset("hsapiens_gene_ensembl", mart = ensembl)
+
+listAttributes(ensembl)
+
+ID_convert <- getBM(filters = "ensembl_gene_id_version",
+                    attributes = c("ensembl_gene_id_version", "hgnc_symbol", "description", "ensembl_gene_id"),
+                    values = ID,
+                    mart = ensembl,
+                    uniqueRows = T)
+
+which(ID_convert$hgnc_symbol == "TNFRSF18")
+which(ID_convert$ensembl_gene_id_version == "ENSG00000186891.14")
+
+# Read count file - featureCount
+read.csv(paste0(outPath, "ReadCount.csv"), header = T) -> readCount
+readCount[, -1] -> readCount
+readCount$Geneid -> ID
+
+merge(readCount, ID_convert,
+      by.x = "Geneid",
+      by.y = "ensembl_gene_id_version",
+      all.x = TRUE,
+      sort = FALSE) -> readCount_anno
+
+write.csv(readCount_anno, file = paste0(outPath, "ReadCount_annotation.csv"))
+
+
+# Read count file - RSEM expected count
+read.csv(paste0(outPath, "ExpectedCount.csv"), header = T) -> readCount
+readCount[, -1] -> readCount
+readCount$gene_id -> ID
+
+merge(readCount, ID_convert,
+      by.x = "gene_id",
+      by.y = "ensembl_gene_id_version",
+      all.x = TRUE,
+      sort = FALSE) -> readCount_anno
+
+write.csv(readCount_anno, file = paste0(outPath, "ExpectedCount_annotation.csv"))
+
+# TPM file
+read.csv(paste0(outPath, "TPM.csv"), header = T) -> TPM
+TPM[, -1] -> TPM
+TPM$gene_id -> ID
+
+# Build ID conversion file
+Sys.setenv("http_proxy" = "http://my.proxy.org:9999")
+
+ensembl <- useMart("ensembl")
+ensembl <- useDataset("hsapiens_gene_ensembl", mart = ensembl)
+
+listAttributes(ensembl)
+
+ID_convert <- getBM(filters = "ensembl_gene_id_version",
+                    attributes = c("ensembl_gene_id_version", "hgnc_symbol", "description", "ensembl_gene_id"),
+                    values = ID,
+                    mart = ensembl,
+                    uniqueRows = T)
+
+which(ID_convert$hgnc_symbol == "TNFRSF18")
+which(ID_convert$ensembl_gene_id_version == "ENSG00000186891.14")
+
+
+merge(TPM, ID_convert,
+      by.x = "gene_id",
+      by.y = "ensembl_gene_id_version",
+      all.x = TRUE,
+      sort = FALSE) -> TPM_anno
+
+write.csv(TPM_anno, file = paste0(outPath, "TPM_annotation.csv"))
+
+# 260205 for elongation analysis - generate gene list that are "expressed" in LAD/interLAD/LAD-biv/interLAD-biv
+## Select based on G17 RG
+
+TPM_anno[, c(1, 8, 9, 10, 11, 25, 27)] -> TPM_anno_RG
+rowMins(as.matrix(TPM_anno_RG[, c(2:5)])) -> min
+rowMaxs(as.matrix(TPM_anno_RG[, c(2:5)])) -> max
+cbind(TPM_anno_RG, min, max) -> TPM_anno_RG
+
+subset(TPM_anno_RG, select = c("gene_id")) -> RG_TPM
+subset(TPM_anno_RG, min > 0, select = "gene_id") -> RG_TPM0
+subset(TPM_anno_RG, min > 0.1, select = "gene_id") -> RG_TPM0.1
+subset(TPM_anno_RG, min > 1, select = "gene_id") -> RG_TPM1
+subset(TPM_anno_RG, min > 2, select = "gene_id") -> RG_TPM2
+
+write.csv(RG_TPM, file = paste0(outPath, "/RG_TPM_filtered/", "genelist_RG_TPM_all.csv"))
+write.csv(RG_TPM0, file = paste0(outPath, "/RG_TPM_filtered/", "genelist_RG_TPM_above0.csv"))
+write.csv(RG_TPM0.1, file = paste0(outPath, "/RG_TPM_filtered/", "genelist_RG_TPM_above0.1.csv"))
+write.csv(RG_TPM1, file = paste0(outPath, "/RG_TPM_filtered/", "genelist_RG_TPM_above1.csv"))
+
+
+
+subset(TPM_anno_RG, max < 0.1, select = "gene_id") -> RG_TPMbl0.1
+subset(TPM_anno_RG, max < 1, select = "gene_id") -> RG_TPMbl1
+subset(TPM_anno_RG, max < 2, select = "gene_id") -> RG_TPMbl2
+
+write.csv(RG_TPMbl0.1, file = paste0(outPath, "RG_TPM_filtered/", "genelist_RG_TPM_below0.1.csv"))
+write.csv(RG_TPMbl1, file = paste0(outPath, "RG_TPM_filtered/", "genelist_RG_TPM_below1.csv"))
+write.csv(RG_TPMbl2, file = paste0(outPath, "RG_TPM_filtered/", "genelist_RG_TPM_below2.csv"))
+
+# TPM + readcount - generate subsets based on minimum read count expression
+readCount[, c(1:7)] -> readCount_G20
+rowMins(as.matrix(readCount_G20[, -1])) -> min
+cbind(readCount_G20, min) -> readCount_G20
+subset(readCount_G20, min > 0, select = "Geneid") -> G20_rc0
+subset(readCount_G20, min > 20, select = "Geneid") -> G20_rc20
+subset(readCount_G20, min > 50, select = "Geneid") -> G20_rc50
+
+readCount[, c(1, c(8:20))] -> readCount_YS
+rowMins(as.matrix(readCount_YS[, -1])) -> min
+cbind(readCount_YS, min) -> readCount_YS
+subset(readCount_YS, min > 0, select = "Geneid") -> YS_rc0
+subset(readCount_YS, min > 10, select = "Geneid") -> YS_rc10
+subset(readCount_YS, min > 20, select = "Geneid") -> YS_rc20
+subset(readCount_YS, min > 30, select = "Geneid") -> YS_rc30
+subset(readCount_YS, min > 50, select = "Geneid") -> YS_rc50
+
+merge(TPM_anno, YS_rc0,
+      by.x = "gene_id",
+      by.y = "Geneid",
+      all.y = TRUE,
+      sort = FALSE) -> TPM_YS_rc0_filtered
+
+merge(TPM_anno, YS_rc10,
+      by.x = "gene_id",
+      by.y = "Geneid",
+      all.y = TRUE,
+      sort = FALSE) -> TPM_YS_rc10_filtered
+
+merge(TPM_anno, YS_rc30,
+      by.x = "gene_id",
+      by.y = "Geneid",
+      all.y = TRUE,
+      sort = FALSE) -> TPM_YS_rc30_filtered
+
+merge(TPM_anno, YS_rc20,
+      by.x = "gene_id",
+      by.y = "Geneid",
+      all.y = TRUE,
+      sort = FALSE) -> TPM_YS_rc20_filtered
+
+merge(TPM_anno, YS_rc50,
+      by.x = "gene_id",
+      by.y = "Geneid",
+      all.y = TRUE,
+      sort = FALSE) -> TPM_YS_rc50_filtered
+
+merge(TPM_anno, G20_rc0,
+      by.x = "gene_id",
+      by.y = "Geneid",
+      all.y = TRUE,
+      sort = FALSE) -> TPM_G20_rc0_filtered
+
+
+merge(TPM_anno, G20_rc20,
+      by.x = "gene_id",
+      by.y = "Geneid",
+      all.y = TRUE,
+      sort = FALSE) -> TPM_G20_rc20_filtered
+
+merge(TPM_anno, G20_rc50,
+      by.x = "gene_id",
+      by.y = "Geneid",
+      all.y = TRUE,
+      sort = FALSE) -> TPM_G20_rc50_filtered
+
+
+
+
+# TPM + readcount - generate subsets based on minimum read count expression in each cell type
+
+readCount[, c(1, c(8:11))] -> readCount_YS_RG
+readCount[, c(1, c(12:17))] -> readCount_YS_IPC
+readCount[, c(1, c(18:20))] -> readCount_YS_EN
+
+
+rowMins(as.matrix(readCount_YS_RG[, -1])) -> min
+cbind(readCount_YS_RG, min) -> readCount_YS_RG
+subset(readCount_YS_RG, min > 0, select = "Geneid") -> readCount_YS_RG_rc0
+subset(readCount_YS_RG, min > 10, select = "Geneid") -> readCount_YS_RG_rc10
+subset(readCount_YS_RG, min > 20, select = "Geneid") -> readCount_YS_RG_rc20
+subset(readCount_YS_RG, min > 30, select = "Geneid") -> readCount_YS_RG_rc30
+subset(readCount_YS_RG, min > 50, select = "Geneid") -> readCount_YS_RG_rc50
+
+rowMins(as.matrix(readCount_YS_IPC[, -1])) -> min
+cbind(readCount_YS_IPC, min) -> readCount_YS_IPC
+subset(readCount_YS_IPC, min > 0, select = "Geneid") -> readCount_YS_IPC_rc0
+subset(readCount_YS_IPC, min > 10, select = "Geneid") -> readCount_YS_IPC_rc10
+subset(readCount_YS_IPC, min > 20, select = "Geneid") -> readCount_YS_IPC_rc20
+subset(readCount_YS_IPC, min > 30, select = "Geneid") -> readCount_YS_IPC_rc30
+subset(readCount_YS_IPC, min > 50, select = "Geneid") -> readCount_YS_IPC_rc50
+
+
+rowMins(as.matrix(readCount_YS_EN[, -1])) -> min
+cbind(readCount_YS_EN, min) -> readCount_YS_EN
+subset(readCount_YS_EN, min > 0, select = "Geneid") -> readCount_YS_EN_rc0
+subset(readCount_YS_EN, min > 10, select = "Geneid") -> readCount_YS_EN_rc10
+subset(readCount_YS_EN, min > 20, select = "Geneid") -> readCount_YS_EN_rc20
+subset(readCount_YS_EN, min > 30, select = "Geneid") -> readCount_YS_EN_rc30
+subset(readCount_YS_EN, min > 50, select = "Geneid") -> readCount_YS_EN_rc50
+
+
+```
+
+```{r Generate readcount + TPM table CSV files for uploading as "processed" file}
+
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+read.csv(paste0(outPath, "ReadCount.csv"), header = T) -> readCount
+read.csv(paste0(outPath, "TPM.csv"), header = T) -> TPM
+
+merge(readCount, TPM,
+      by.x = "Geneid",
+      by.y = "gene_id") -> all
+
+all[, c(1, 9:21, 33:45)] -> all_YS
+
+write.csv(all_YS, file = paste0(outPath, "GW_YS_RNAseq_exp_table.csv"))
+
+all[, c(1, 3:8, 27:32)] -> all_G20
+
+write.csv(all_G20, file = paste0(outPath, "GW20_RNAseq_exp_table.csv"))
+
+```
+
+```{r Generate gene list that are "expressed" in RG LAD/interLAD/LAD-biv/interLAD-biv}
+library(tidyr)
+library(dplyr) # often used with tidyr
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+read.csv(paste0(outPath, "genelist_RG_TPM_all.csv"), header = T) -> RG_TPM
+separate_wider_delim(RG_TPM, cols = "gene_id", delim = ".", names = c("gene_id", "v")) -> RG_TPM
+data.frame(gene_id = RG_TPM$gene_id) -> RG_TPM
+unique(RG_TPM) -> RG_TPM
+
+read.csv(paste0(outPath, "genelist_RG_TPM_above0.csv"), header = T) -> RG_TPM0
+separate_wider_delim(RG_TPM0, cols = "gene_id", delim = ".", names = c("gene_id", "v")) -> RG_TPM0
+data.frame(gene_id = RG_TPM0$gene_id) -> RG_TPM0
+unique(RG_TPM0) -> RG_TPM0
+
+read.csv(paste0(outPath, "genelist_RG_TPM_above0.1.csv"), header = T) -> RG_TPM0.1
+separate_wider_delim(RG_TPM0.1, cols = "gene_id", delim = ".", names = c("gene_id", "v")) -> RG_TPM0.1
+data.frame(gene_id = RG_TPM0.1$gene_id) -> RG_TPM0.1
+unique(RG_TPM0.1) -> RG_TPM0.1
+
+read.csv(paste0(outPath, "genelist_RG_TPM_above1.csv"), header = T) -> RG_TPM1
+separate_wider_delim(RG_TPM1, cols = "gene_id", delim = ".", names = c("gene_id", "v")) -> RG_TPM1
+data.frame(gene_id = RG_TPM1$gene_id) -> RG_TPM1
+unique(RG_TPM1) -> RG_TPM1
+
+
+fileList_RG = c("RG-LAD-Biv",
+                "RG-LAD",
+                "RG-interLAD-Biv",
+                "RG-interLAD")
+
+# All TPM above 0
+for (file in fileList_RG) {
+  read.csv(paste0(sourcePath, file, "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, RG_TPM0,
+        by.x = "V6",
+        by.y = "gene_id") -> t
+  t[, c(2, 3, 4, 5, 6, 8, 1)] -> t2
+  write.table(t2, paste0(sourcePath, "RG_TPM_filtered/", file, "_RG_TPM_above0.bed"),
+            quote = F,
+            sep = "\t",
+            row.names = F,
+            col.names = F)
+}
+
+# All TPM above 0.1
+for (file in fileList_RG) {
+  read.csv(paste0(sourcePath, file, "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, RG_TPM0.1,
+        by.x = "V6",
+        by.y = "gene_id") -> t
+  t[, c(2, 3, 4, 5, 6, 8, 1)] -> t2
+  write.table(t2, paste0(sourcePath, "RG_TPM_filtered/", file, "_RG_TPM_above0.1.bed"),
+            quote = F,
+            sep = "\t",
+            row.names = F,
+            col.names = F)
+}
+
+# All TPM above 1
+for (file in fileList_RG) {
+  read.csv(paste0(sourcePath, file, "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, RG_TPM1,
+        by.x = "V6",
+        by.y = "gene_id") -> t
+  t[, c(2, 3, 4, 5, 6, 8, 1)] -> t2
+  write.table(t2, paste0(sourcePath, "RG_TPM_filtered/", file, "_RG_TPM_above1.bed"),
+            quote = F,
+            sep = "\t",
+            row.names = F,
+            col.names = F)
+}
+
+```
+
+```{r Generate gene list that are "active or "non-active}
+library(tidyr)
+library(dplyr) # often used with tidyr
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+read.csv(paste0(outPath, "RG_TPM_filtered/", "genelist_RG_TPM_all.csv"), header = T) -> RG_TPM
+separate_wider_delim(RG_TPM, cols = "gene_id", delim = ".", names = c("gene_id", "v")) -> RG_TPM
+data.frame(gene_id = RG_TPM$gene_id) -> RG_TPM
+unique(RG_TPM) -> RG_TPM
+
+read.csv(paste0(outPath, "RG_TPM_filtered/", "genelist_RG_TPM_below0.1.csv"), header = T) -> RG_TPMbl0.1
+separate_wider_delim(RG_TPMbl0.1, cols = "gene_id", delim = ".", names = c("gene_id", "v")) -> RG_TPMbl0.1
+data.frame(gene_id = RG_TPMbl0.1$gene_id) -> RG_TPMbl0.1
+unique(RG_TPMbl0.1) -> RG_TPMbl0.1
+
+read.csv(paste0(outPath, "RG_TPM_filtered/", "genelist_RG_TPM_below1.csv"), header = T) -> RG_TPMbl1
+separate_wider_delim(RG_TPMbl1, cols = "gene_id", delim = ".", names = c("gene_id", "v")) -> RG_TPMbl1
+data.frame(gene_id = RG_TPMbl1$gene_id) -> RG_TPMbl1
+unique(RG_TPMbl1) -> RG_TPMbl1
+
+read.csv(paste0(outPath, "RG_TPM_filtered/", "genelist_RG_TPM_below2.csv"), header = T) -> RG_TPMbl2
+separate_wider_delim(RG_TPMbl2, cols = "gene_id", delim = ".", names = c("gene_id", "v")) -> RG_TPMbl2
+data.frame(gene_id = RG_TPMbl2$gene_id) -> RG_TPMbl2
+unique(RG_TPMbl2) -> RG_TPMbl2
+
+
+file = "GRCh38-protein-coding"
+
+# All TPM above 0
+  read.csv(paste0(sourcePath, file, "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, RG_TPM0,
+        by.x = "V6",
+        by.y = "gene_id") -> t
+  t[, c(2, 3, 4, 5, 6, 8, 1)] -> t2
+  write.table(t2, paste0(sourcePath, "RG_TPM_filtered/", file, "_RG_TPM_above0.bed"),
+            quote = F,
+            sep = "\t",
+            row.names = F,
+            col.names = F)
+
+  # All TPM above 1
+  read.csv(paste0(sourcePath, file, "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, RG_TPM1,
+        by.x = "V6",
+        by.y = "gene_id") -> t
+  t[, c(2, 3, 4, 5, 6, 8, 1)] -> t2
+  write.table(t2, paste0(sourcePath, "RG_TPM_filtered/", file, "_RG_TPM_above1.bed"),
+            quote = F,
+            sep = "\t",
+            row.names = F,
+            col.names = F)
+  
+# All TPM below 0.1
+  read.csv(paste0(sourcePath, file, "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, RG_TPMbl0.1,
+        by.x = "V6",
+        by.y = "gene_id") -> t
+  t[, c(2, 3, 4, 5, 6, 8, 1)] -> t2
+  write.table(t2, paste0(sourcePath, "RG_TPM_filtered/", file, "_RG_TPM_below0.1.bed"),
+            quote = F,
+            sep = "\t",
+            row.names = F,
+            col.names = F)
+
+```
+
+```{Bash print region numbers}
+WORKINGDIR=/nfs/serena/bed/labshared/Biv_genes_es/RG_TPM_filtered
+
+for sample in GRCh38 RG-LAD RG-interLAD; do
+for i in $(find $WORKINGDIR -type f | grep ${sample}); do
+    count=$(wc -l < "${i}")
+    name=$(echo "${i}" | awk '{sub(".*/", "", $1); sub(/\.bed$/, "", $1); print $1}' | awk -F'_' '{print $1, $NF}')
+    echo "$count $name"
+    done
+    done
+    
+```
+
+```{r DEseq2 data processing and normalization}
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/rsem/GW_sajad_RNAseq/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+
+#DEseq2
+library("DESeq2")
+
+read.csv(paste0(sourcePath, "SampleList.csv")) -> sampleList
+read.csv(paste0(outPath, "ReadCount_annotation.csv"), header = T) -> readCount_anno
+
+head(readCount)
+head(sampleList)
+
+as.factor(sampleList$Group) -> sampleList$Group
+
+paste0(readCount_anno$hgnc_symbol, " ", readCount_anno$Geneid) -> rownames(readCount_anno)
+readCount_anno[, -c(1, 2, 26, 27, 28)] -> readCount
+readCount_anno[, -c(1)] -> readCount_anno
+
+paste0(sampleList$Sample.label, "_ReadCount") -> rownames(sampleList)
+
+
+all(rownames(sampleList) == colnames(readCount))
+
+####### DEseq2 normalization #############
+dds <- DESeqDataSetFromMatrix(countData = readCount,
+                              colData = sampleList,
+                              design = ~ Group)
+dds$Group <- relevel(dds$Group, ref = "G20RG")
+counts(dds)
+
+dds <- estimateSizeFactors(dds)
+sizeFactors(dds)
+nor_counts <- counts(dds, normalized=TRUE)
+colnames(nor_counts) <- paste0(colnames(nor_counts), "_normalized")
+
+rownames(readCount_anno) <- paste0(readCount_anno$hgnc_symbol, " ", readCount_anno$Geneid)
+merge(readCount_anno, nor_counts,
+      by.y = 'row.names', by.x = 'row.names',
+      all.x = T) -> nor_counts_anno
+nor_counts_anno[, -1] -> nor_counts_anno
+
+write.csv(nor_counts_anno, file = paste0(outPath, "ReadCount_DEseq2normalized_annotation.csv"))
+
+############## plot PCA for dat similatry check ##################
+
+vsd <- vst(dds, blind=FALSE)
+rld <- rlog(dds, blind=FALSE)
+head(assay(vsd), 3)
+
+
+plotPCA(vsd, intgroup=c("Group"))
+ggsave(paste0(outPath, "PCA_vsd.pdf"), width = 20, height = 20, units = "cm")
+
+plotPCA(vsd, intgroup=c("Group", "Sample.label"))
+ggsave(paste0(outPath, "PCA_vsd.pdf"), width = 20, height = 20, units = "cm")
+
+plotPCA(rld, intgroup=c("Group", "Sample.label"))
+
+sampleDists <- dist(t(assay(vsd)))
+sampleDistMatrix <- as.matrix(sampleDists)
+
+rownames(sampleDistMatrix) <- vsd$Sample.label
+colnames(sampleDistMatrix) <- NULL
+colors <- colorRampPalette( rev(brewer.pal(9, "Blues")) )(255)
+pheatmap(sampleDistMatrix,
+         clustering_distance_rows=sampleDists,
+         clustering_distance_cols=sampleDists,
+         col=colors) -> ht
+save_pheatmap_pdf <- function(x, filename, width=10, height=8) {
+  stopifnot(!missing(x))
+  stopifnot(!missing(filename))
+  pdf(filename, width=width, height=height)
+  grid::grid.newpage()
+  grid::grid.draw(x$gtable)
+  dev.off()
+}
+
+save_pheatmap_pdf(ht, paste0(outPath, "Heatmap_sample_distance_vsd.pdf"))
+
+
+
+##### DE analysis #######
+
+# Generate normalized count file with DEseq2 data
+
+smallestGroupSize <- 3
+keep <- rowSums(counts(dds) >= 1) >= smallestGroupSize
+dds_f <- dds[keep,]
+counts(dds_f)
+
+df_f <- DESeq(dds_f)
+
+c("YSRG",
+  "G20RG") -> exp
+
+c("YSEN",
+  "G20EN") -> ctr
+
+
+counts(dds_f, normalized = T) -> data_nor
+for (n in 1:2) {
+  results(df_f, contrast = c("Group", exp[n], ctr[n]), alpha = 0.05) -> r
+  as.data.frame(r) -> r_df
+  paste0(colnames(r_df), "_", exp[n], "vs", ctr[n]) -> colnames(r_df)
+  cbind(data_nor, r_df) -> data_nor
+}
+
+paste0(ID_convert$hgnc_symbol, " ", ID_convert$ensembl_gene_id_version) -> ID
+cbind(ID, ID_convert) -> ID_convert
+
+merge(ID_convert, data_nor,
+      by.y = 'row.names', by.x = "ID",
+      all.y = T) -> GWRNAseq_all_anno_nor
+
+write.csv(GWRNAseq_all_anno_nor, file = paste0(outPath, "GW_count_normalized_DEseq2", ".csv"))
+
+
+
+```
+
+```{r DEseq2 data processing and normalization - only inclue YS gene set for DE analysis}
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/rsem/GW_sajad_RNAseq/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+
+#DEseq2
+library("DESeq2")
+
+read.csv(paste0(sourcePath, "SampleList.csv")) -> sampleList
+read.csv(paste0(outPath, "ReadCount_annotation.csv"), header = T) -> readCount_anno
+
+head(readCount)
+head(sampleList)
+
+as.factor(sampleList$Group) -> sampleList$Group
+
+paste0(readCount_anno$hgnc_symbol, " ", readCount_anno$Geneid) -> rownames(readCount_anno)
+readCount_anno[, 9:25] -> readCount
+readCount_anno[, -c(1)] -> readCount_anno
+
+paste0(sampleList$Sample.label, "_ReadCount") -> rownames(sampleList)
+sampleList[7:23, ] -> sampleList
+
+
+all(rownames(sampleList) == colnames(readCount))
+
+####### DEseq2 normalization #############
+dds <- DESeqDataSetFromMatrix(countData = readCount,
+                              colData = sampleList,
+                              design = ~ Group)
+dds$Group <- relevel(dds$Group, ref = "YSRG")
+counts(dds)
+
+dds <- estimateSizeFactors(dds)
+sizeFactors(dds)
+nor_counts <- counts(dds, normalized=TRUE)
+colnames(nor_counts) <- paste0(colnames(nor_counts), "_normalized")
+
+##### DE analysis #######
+
+# Generate normalized count file with DEseq2 data
+
+smallestGroupSize <- 3
+keep <- rowSums(counts(dds) >= 1) >= smallestGroupSize
+dds_f <- dds[keep,]
+counts(dds_f)
+
+df_f <- DESeq(dds_f)
+
+c("YSEN") -> exp
+
+c("YSRG") -> ctr
+
+
+counts(dds_f, normalized = T) -> data_nor
+for (n in 1) {
+  results(df_f, contrast = c("Group", exp[n], ctr[n]), alpha = 0.05) -> r
+  as.data.frame(r) -> r_df
+  paste0(colnames(r_df), "_", exp[n], "vs", ctr[n]) -> colnames(r_df)
+  cbind(data_nor, r_df) -> data_nor
+}
+
+paste0(ID_convert$hgnc_symbol, " ", ID_convert$ensembl_gene_id_version) -> ID
+cbind(ID, ID_convert) -> ID_convert
+
+merge(ID_convert, data_nor,
+      by.y = 'row.names', by.x = "ID",
+      all.y = T) -> GWRNAseq_YSsamples_anno_nor
+
+write.csv(GWRNAseq_YSsamples_anno_nor, file = paste0(outPath, "GW_count_YSsample_normalized_DEseq2", ".csv"))
+
+
+###### Extract up-reg and down-reg gene sets ######
+read.csv(paste0(outPath, "GW_count_YSsample_normalized_DEseq2", ".csv"),
+         header = T) -> GWRNAseq_YSsamples_anno_nor
+
+subset(GWRNAseq_YSsamples_anno_nor, padj_YSENvsYSRG < 0.05) -> deg
+
+subset(deg, log2FoldChange_YSENvsYSRG > 0) -> deg_up
+subset(deg, log2FoldChange_YSENvsYSRG > 0, select = "ensembl_gene_id") -> deg_up_gene
+
+subset(deg, log2FoldChange_YSENvsYSRG < 0) -> deg_down
+subset(deg, log2FoldChange_YSENvsYSRG < 0, select = "ensembl_gene_id") -> deg_down_gene
+
+#Check by heatmap
+subset(GWRNAseq_YSsamples_anno_nor, padj_YSENvsYSRG < 0.0001) -> deg_0.0001
+
+as.matrix(deg_0.0001[, 1:17]) -> deg_0.0001_mx
+pheatmap(deg_0.0001_mx,
+         scale = "row")
+
+```
+
+# GW gene expression plot
+## Figure 3: Plot gene expression levels based on hist modification / LAD category
+
+```{r load libraries}
+
+library(ggforce)
+library(ggplot2)
+library(ggsignif)
+
+```
+
+### Process Biv region files
+
+```{r Build file list}
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+
+############ Build file list ###############
+fileList_RG <- data.frame(
+  file = c("GW17_RG_biv-genes_clean",
+           "RG-LAD-Biv-genes",
+           "RG-interLADnonSPAD-Biv-genes",
+           "RG-SPAD-Biv-genes",
+           "GW17_RG_K4mono-genes_clean",
+           "RG-LAD-K4mono-genes",
+           "RG-interLADnonSPAD-K4mono-genes",
+           "RG-SPAD-K4mono-genes",
+           "GW17_RG_K27mono-genes_clean",
+           "RG-LAD-K27mono-genes",
+           "RG-interLADnonSPAD-K27mono-genes",
+           "RG-SPAD-K27mono-genes"),
+  name = c("WG",
+           "LAD",
+           "non-LAD/non-SPAD",
+           "SPAD",
+           "WG",
+           "LAD",
+           "non-LAD/non-SPAD",
+           "SPAD",
+           "WG",
+           "LAD",
+           "non-LAD/non-SPAD",
+           "SPAD"),
+  hist = c(rep("Bivalent", 4),
+           rep("H3K4me3", 4),
+           rep("H3K27me3", 4)))
+
+filename_RG = "RG_log10(TPM+pseudo)"
+
+fileList_EN <- data.frame(
+  file = c("GW17_EN_biv-genes_clean",
+           "EN-interLADnonSPAD-Biv-genes",
+           "EN-LAD-Biv-genes",
+           "EN-SPAD-Biv-genes",
+           "GW17_EN_K4mono-genes_clean",
+           "EN-interLADnonSPAD-K4mono-genes",
+           "EN-LAD-K4mono-genes",
+           "EN-SPAD-K4mono-genes",
+           "GW17_EN_K27mono-genes_clean",
+           "EN-interLADnonSPAD-K27mono-genes",
+           "EN-LAD-K27mono-genes",
+           "EN-SPAD-K27mono-genes"),
+  name = c("WG",
+           "non-LAD/non-SPAD",
+           "LAD",
+           "SPAD",
+           "WG",
+           "non-LAD/non-SPAD",
+           "LAD",
+           "SPAD",
+           "WG",
+           "non-LAD/non-SPAD",
+           "LAD",
+           "SPAD"),
+  hist = c(rep("Bivalent", 4),
+           rep("H3K4me3", 4),
+           rep("H3K27me3", 4)))
+
+filename_EN = "EN_log10(TPM+pseudo)"
+
+
+fileList_biv_change <- data.frame(
+  file = c("GW17_RGtoEN_BivtoK4mono",
+           "interLADsame_BivtoK4mono",
+           "LADsame_BivtoK4mono",
+           "LADgain_BivtoK4mono",
+           "LADtoiLADnonSPAD_BivtoK4mono",
+           "LADtoSPAD_BivtoK4mono",
+           "GW17_RGtoEN_BivtoK27mono",
+           "interLADsame_BivtoK27mono",
+           "LADsame_BivtoK27mono",
+           "LADgain_BivtoK27mono",
+           "LADtoiLADnonSPAD_BivtoK27mono",
+           "LADtoSPAD_BivtoK27mono",
+           "GW17_RGtoEN_BivtoBiv",
+           "interLADsame_BivtoBiv",
+           "LADsame_BivtoBiv",
+           "LADgain_BivtoBiv",
+           "LADtoiLADnonSPAD_BivtoBiv",
+           "LADtoSPAD_BivtoBiv",
+           "GW17_RGtoEN_BivtoNeither",
+           "interLADsame_BivtoNeither",
+           "LADsame_BivtoNeither",
+           "LADgain_BivtoNeither",
+           "LADtoiLADnonSPAD_BivtoNeither",
+           "LADtoSPAD_BivtoNeither"),
+  name = c("WG",
+           "interLAD-same",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-to-non-SPAD",
+           "LAD-to-SPAD",
+           "WG",
+           "interLAD-same",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-to-non-SPAD",
+           "LAD-to-SPAD",
+           "WG",
+           "interLAD-same",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-to-non-SPAD",
+           "LAD-to-SPAD",
+           "WG",
+           "interLAD-same",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-to-non-SPAD",
+           "LAD-to-SPAD"),
+  hist = c(rep("Bivalent-to-H3K4me3", 6),
+           rep("Bivalent-to-H3K27me3", 6),
+           rep("Bivalent-to-Bivalent", 6),
+           rep("Bivalent-to-Neither", 6)))
+
+samplename = paste0(fileList_biv_change$name, "_", fileList_biv_change$hist)
+cbind(fileList_biv_change, samplename) -> fileList_biv_change
+
+filename_biv_change = "biv_change_foldchange"
+
+
+```
+
+### Figure 3a
+
+```{r *FIG3* Plot Biv, K4 mono and K27 mono gene expression in RG, no filtered}
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+############ Build file list ###############
+fileList_RG <- data.frame(
+  file = c("GW17_RG_biv-genes_clean",
+           "RG-LAD-Biv-genes",
+           "RG-interLADnonSPAD-Biv-genes",
+           "RG-SPAD-Biv-genes",
+           "GW17_RG_K4mono-genes_clean",
+           "RG-LAD-K4mono-genes",
+           "RG-interLADnonSPAD-K4mono-genes",
+           "RG-SPAD-K4mono-genes",
+           "GW17_RG_K27mono-genes_clean",
+           "RG-LAD-K27mono-genes",
+           "RG-interLADnonSPAD-K27mono-genes",
+           "RG-SPAD-K27mono-genes"),
+  name = c("WG",
+           "LAD",
+           "non-LAD/non-SPAD",
+           "SPAD",
+           "WG",
+           "LAD",
+           "non-LAD/non-SPAD",
+           "SPAD",
+           "WG",
+           "LAD",
+           "non-LAD/non-SPAD",
+           "SPAD"),
+  hist = c(rep("Bivalent", 4),
+           rep("H3K4me3", 4),
+           rep("H3K27me3", 4)))
+
+filename_RG = "RG_log10(TPM+pseudo)"
+
+######### Plot Biv, K4 mono and K27 mono gene expression in RG ###########
+
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, -c(1, 3, 4, 5, 6, 7, 8, 22, 23, 24, 25)] -> TPM
+
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:12) {
+  read.csv(paste0(sourcePath, fileList_RG$file[n], ".bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  t[, 10:22] -> t
+  na.omit(t) -> t
+  #rowMeans(t) > 0 -> keep
+  #t[keep, ] -> t
+  log10(rowMeans(t[, 1:4]) + 0.5) -> t
+  t[!detect_outlier(t)] -> t
+  length(t) -> l
+  cbind(t, rep(fileList_RG$name[n], l), rep(fileList_RG$hist[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList_RG$name[n], fileList_RG$hist[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+c("log10(TPM+peudo)", "Group", "Hist") -> colnames(df)
+df -> df_RG
+
+c("Group", "Hist", "Gene Numbers") -> colnames(gene_number)
+gene_number -> gene_number_RG
+
+paste0(df_RG$Group, "_", df_RG$Hist) -> name
+
+cbind(df_RG, name) -> df_RG
+
+df_RG$Group <- factor(df_RG$Group, levels = c("WG", "LAD", "non-LAD/non-SPAD", "SPAD"))
+
+df_RG$Hist <- factor(df_RG$Hist, levels = c("Bivalent", "H3K4me3", "H3K27me3"))
+
+
+df_RG$name <- factor(df_RG$name, levels = paste0(fileList_RG$name, "_", fileList_RG$hist))
+
+df_RG$`log10(TPM+peudo)` <- as.numeric(df_RG$`log10(TPM+peudo)`)
+
+my_comparisons <- list(c("WG_Bivalent", "LAD_Bivalent"),
+                       c("WG_Bivalent", "non-LAD/non-SPAD_Bivalent"),
+                       c("WG_Bivalent", "SPAD_Bivalent"),
+                       c("WG_H3K4me3", "LAD_H3K4me3"),
+                       c("WG_H3K4me3", "non-LAD/non-SPAD_H3K4me3"),
+                       c("WG_H3K4me3", "SPAD_H3K4me3"),
+                       c("WG_H3K27me3", "LAD_H3K27me3"),
+                       c("WG_H3K27me3", "non-LAD/non-SPAD_H3K27me3"),
+                       c("WG_H3K27me3", "SPAD_H3K27me3"))
+fun_median <- function(x){
+  return(data.frame(y=median(x),label=round(median(x,na.rm=T), digits = 2)))}
+
+fun_quantile <- function(x){
+  return(data.frame(y=quantile(x, probs = c(.25, .75)),label=round(quantile(x, probs = c(.25, .75)), digit = 2)))}
+
+# Original plot
+ggplot(df_RG, aes(x=name, y=`log10(TPM+peudo)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#4a7dbb",
+                             "#c3c1c7",
+                             "#edb356")) +
+  geom_signif(data=df_RG,
+              stat = "signif",
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = rep(c(2.3, 2.5, 2.7), 3),
+              test = wilcox.test) +
+  ylim(-0.5, 3) 
+  #stat_summary(fun.y = mean, geom="point",colour="darkred", size=2) +
+  stat_summary(fun.data = fun_mean, geom="text", vjust=-1, size = 2) +
+  stat_summary(fun.data = fun_quantile, geom="text", vjust=-1, size = 2)
+
+  #facet_wrap(~ Hist, scales = "free_x")
+
+ggsave(paste0(outPath, filename_RG, "_gene_exp_newlist.pdf"),
+       width = 20, height = 15, units = "cm")
+
+
+# With exact p value
+pairwise.wilcox.test(df_RG$`log10(TPM+peudo)`, df_RG$name, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_RG, aes(x=name, y=`log10(TPM+peudo)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#4a7dbb",
+                             "#c3c1c7",
+                             "#edb356")) +
+  geom_signif(data=df_RG,
+              stat = "signif",
+              comparisons = my_comparisons,
+              y_position = rep(c(2.3, 2.5, 2.7), 3),
+              annotation = p_values) +
+  ylim(-0.5, 3) 
+
+ggsave(paste0(outPath, filename_RG, "_gene_exp_newlist_pval.pdf"),
+       width = 20, height = 15, units = "cm")
+
+#### Gene numbers #######
+
+gene_number_RG$Group <- factor(gene_number_RG$Group, levels = c("WG", "non-LAD/non-SPAD", "LAD", "SPAD"))
+gene_number_RG$Hist <- factor(gene_number_RG$Hist, levels = c("Bivalent", "H3K4me3", "H3K27me3"))
+gene_number_RG$`Gene Numbers` <- as.numeric(gene_number_RG$`Gene Numbers`)
+ggplot(gene_number_RG, aes(x=Hist, y=`Gene Numbers`, fill = Group)) +
+  geom_bar(stat = "identity", position=position_dodge(), linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=`Gene Numbers`), vjust=-0.5, color="black",
+            position = position_dodge(0.9), size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "gray53",
+                             "#4a7dbb",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename_RG, "_gene_number_newlist.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+### Figure 3b, ED7f
+```{r Plot Biv -> K4 mono gene expression in RG -> EN}
+
+fileList_biv_change <- data.frame(
+  file = c("GW17_RGtoEN_BivtoK4mono",
+           "interLADsame_BivtoK4mono",
+           "LADsame_BivtoK4mono",
+           "LADgain_BivtoK4mono",
+           "LADtoiLADnonSPAD_BivtoK4mono",
+           "LADtoSPAD_BivtoK4mono",
+           "GW17_RGtoEN_BivtoK27mono",
+           "interLADsame_BivtoK27mono",
+           "LADsame_BivtoK27mono",
+           "LADgain_BivtoK27mono",
+           "LADtoiLADnonSPAD_BivtoK27mono",
+           "LADtoSPAD_BivtoK27mono",
+           "GW17_RGtoEN_BivtoBiv",
+           "interLADsame_BivtoBiv",
+           "LADsame_BivtoBiv",
+           "LADgain_BivtoBiv",
+           "LADtoiLADnonSPAD_BivtoBiv",
+           "LADtoSPAD_BivtoBiv",
+           "GW17_RGtoEN_BivtoNeither",
+           "interLADsame_BivtoNeither",
+           "LADsame_BivtoNeither",
+           "LADgain_BivtoNeither",
+           "LADtoiLADnonSPAD_BivtoNeither",
+           "LADtoSPAD_BivtoNeither"),
+  name = c("WG",
+           "interLAD-same",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-to-non-SPAD",
+           "LAD-to-SPAD",
+           "WG",
+           "interLAD-same",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-to-non-SPAD",
+           "LAD-to-SPAD",
+           "WG",
+           "interLAD-same",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-to-non-SPAD",
+           "LAD-to-SPAD",
+           "WG",
+           "interLAD-same",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-to-non-SPAD",
+           "LAD-to-SPAD"),
+  hist = c(rep("Bivalent-to-H3K4me3", 6),
+           rep("Bivalent-to-H3K27me3", 6),
+           rep("Bivalent-to-Bivalent", 6),
+           rep("Bivalent-to-Neither", 6)))
+
+samplename = paste0(fileList_biv_change$name, "_", fileList_biv_change$hist)
+cbind(fileList_biv_change, samplename) -> fileList_biv_change
+
+filename_biv_change = "biv_change_foldchange"
+
+######### Plot Biv -> K4 mono gene expression in RG -> EN ###########
+
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+
+TPM[, -c(1, 3, 4, 5, 6, 7, 8, 22, 23, 24, 25)] -> TPM
+
+
+emptyfile=c(11)
+
+filetoread = c(1:24)
+filetoread[-emptyfile] -> filetoread
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in filetoread) {
+  read.csv(paste0(sourcePath, fileList_biv_change$file[n], "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  which(rowMeans(t[, c(20, 21, 22, 10, 11, 12, 13)]) > 0) -> keep
+  rowMeans(t[, 20:22])/rowMeans(t[, 10:13]) -> t
+  t[keep] -> t
+  na.omit(t) -> t
+  which(t != "Inf") -> keep
+  t[keep] -> t
+  length(t) -> l
+  cbind(t, rep(fileList_biv_change$name[n], l), rep(fileList_biv_change$hist[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList_biv_change$name[n], fileList_biv_change$hist[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+for (n in emptyfile) {
+  c("NA", rep(fileList_biv_change$name[n], l), rep(fileList_biv_change$hist[n], l)) -> e
+  rbind(e, df) -> df
+  c(fileList_biv_change$name[n], fileList_biv_change$hist[n], 0) -> s
+  rbind(s, gene_number) -> gene_number
+  
+}
+
+
+c("Fold change (EN/RG)", "Group", "Hist") -> colnames(df)
+df -> df_biv_change
+
+c("Group", "Hist", "Gene Numbers") -> colnames(gene_number)
+gene_number -> gene_number_biv_change
+
+
+df_biv_change$Group <- factor(df_biv_change$Group, levels = fileList_biv_change$name[1:6])
+
+df_biv_change$Hist <- factor(df_biv_change$Hist, levels = c("Bivalent-to-H3K4me3", "Bivalent-to-H3K27me3", "Bivalent-to-Bivalent", "Bivalent-to-Neither"))
+
+df_biv_change$`Fold change (EN/RG)` <- as.numeric(df_biv_change$`Fold change (EN/RG)`)
+
+samplename = paste0(df_biv_change$Group, "_", df_biv_change$Hist)
+cbind(df_biv_change, samplename) -> df_biv_change
+
+df_biv_change$samplename <- factor(df_biv_change$samplename, levels = fileList_biv_change$samplename[1:24])
+
+
+my_comparisons = list(c(fileList_biv_change$samplename[1], fileList_biv_change$samplename[2]),
+                      c(fileList_biv_change$samplename[1], fileList_biv_change$samplename[3]),
+                      c(fileList_biv_change$samplename[1], fileList_biv_change$samplename[4]),
+                      c(fileList_biv_change$samplename[1], fileList_biv_change$samplename[5]),
+                      c(fileList_biv_change$samplename[1], fileList_biv_change$samplename[6]),
+                      c(fileList_biv_change$samplename[7], fileList_biv_change$samplename[8]),
+                      c(fileList_biv_change$samplename[7], fileList_biv_change$samplename[9]),
+                      c(fileList_biv_change$samplename[7], fileList_biv_change$samplename[10]),
+                      #c(fileList_biv_change$samplename[7], fileList_biv_change$samplename[11]),
+                      c(fileList_biv_change$samplename[7], fileList_biv_change$samplename[12]),
+                      c(fileList_biv_change$samplename[13], fileList_biv_change$samplename[14]),
+                      c(fileList_biv_change$samplename[13], fileList_biv_change$samplename[15]),
+                      c(fileList_biv_change$samplename[13], fileList_biv_change$samplename[16]),
+                      c(fileList_biv_change$samplename[13], fileList_biv_change$samplename[17]),
+                      c(fileList_biv_change$samplename[13], fileList_biv_change$samplename[18]),
+                      c(fileList_biv_change$samplename[19], fileList_biv_change$samplename[20]),
+                      c(fileList_biv_change$samplename[19], fileList_biv_change$samplename[21]),
+                      c(fileList_biv_change$samplename[19], fileList_biv_change$samplename[22]),
+                      c(fileList_biv_change$samplename[19], fileList_biv_change$samplename[23]),
+                      c(fileList_biv_change$samplename[19], fileList_biv_change$samplename[24]))
+
+# Original plot
+ggplot(df_biv_change, aes(x=samplename, y=`Fold change (EN/RG)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  ylim(0, 40) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"
+                             )) +
+  geom_signif(data=df_biv_change,
+              stat = "signif",
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = c(20, 22, 24, 26, 28,
+                             20, 22, 24, 26,
+                             20, 22, 24, 26, 28,
+                             20, 22, 24, 26, 28),
+              tip_length = 0.005,
+              test = wilcox.test,
+              test.args = list(exact = FALSE, correct = T)) 
+  stat_summary(fun.data = fun_median, geom="text", vjust=-2, size = 1.5)
+  #stat_summary(fun.data = fun_quantile, geom="text", hjust=3, size = 2)
+
+ggsave(paste0(outPath, filename_biv_change, "_TPM_gene_exp_newlist_filtered.pdf"),
+       width = 25, height = 20, units = "cm")
+
+
+# With exact p value
+p_values_format <- function(p) {
+  formatted <- format.pval(p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+}
+
+ggplot(df_biv_change, aes(x=samplename, y=`Fold change (EN/RG)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  ylim(0, 40) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"
+                             )) +
+  geom_signif(data=df_biv_change,
+              stat = "signif",
+              comparisons = my_comparisons,
+              map_signif_level = p_values_format,
+              y_position = c(20, 22, 24, 26, 28,
+                             20, 22, 24, 26,
+                             20, 22, 24, 26, 28,
+                             20, 22, 24, 26, 28),
+              tip_length = 0.005,
+              test = wilcox.test,
+              test.args = list(exact = FALSE, correct = T)) 
+  stat_summary(fun.data = fun_median, geom="text", vjust=-2, size = 1.5)
+  #stat_summary(fun.data = fun_quantile, geom="text", hjust=3, size = 2)
+
+ggsave(paste0(outPath, filename_biv_change, "_TPM_gene_exp_newlist_filtered_pval_noBH.pdf"),
+       width = 25, height = 20, units = "cm")
+
+
+#### Gene numbers #####
+
+gene_number_biv_change$Group <- factor(gene_number_biv_change$Group, levels = fileList_biv_change$name[1:6])
+gene_number_biv_change$`Gene Numbers` <- as.numeric(gene_number_biv_change$`Gene Numbers`)
+gene_number_biv_change$Hist <- factor(gene_number_biv_change$Hist, levels = c("Bivalent-to-H3K4me3", "Bivalent-to-H3K27me3", "Bivalent-to-Bivalent", "Bivalent-to-Neither"))
+
+ggplot(gene_number_biv_change, aes(x=Hist, y=`Gene Numbers`, fill = Group)) +
+  geom_bar(stat = "identity", position=position_dodge(), linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=`Gene Numbers`), vjust=-0.5, color="black",
+            position = position_dodge(0.9), size=2)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"
+                             ))
+
+ggsave(paste0(outPath, filename_biv_change, "_gene_number_newlist_filtered.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+### Calculating the percentage decrease in RG biv/K4 from WG/non-LAD to LAD
+
+```{r Calculating the percentage decrease in RG biv/K4 from WG/non-LAD to LAD}
+# Calculating the percentage decrease
+# File: RG_log10(TPM+pseudo)_gene_exp_newlist_with_mean
+data.frame(Sample = c("WG_Bivalent", "non-LAD/non-SPAD_Bivalent", "LAD_Bivalent", "WG_H3K4me3", "non-LAD/non-SPAD_H3K4me3", "LAD_H3K4me3"),
+           Median = c(0.17, 0.15, 0.05, 1.06, 1.06, 0.96),
+           Percentage_decreased_to_LAD_group = c(round((0.05-0.17)/0.17*100, digits = 2),
+                                                 round((0.05-0.15)/0.15*100, digits = 2),
+                                                    "-",
+                                                 round((0.96-1.06)/1.06*100, digits = 2),
+                                                 round((0.96-1.06)/1.06*100, digits = 2),
+                                                    "-"))-> df
+           
+
+# Updated code
+data.frame(Sample = c("WG_Bivalent", "non-LAD_Bivalent", "LAD_Bivalent", "WG_H3K4me3", "non-LAD_H3K4me3", "LAD_H3K4me3"),
+           Median = c(0.17, 0.15, 0.05, 1.06, 1.06, 0.96))-> df
+
+Percentage_decreased_to_LAD_group = c(round((df$Median[3]-df$Median[1])/df$Median[1]*100, digits = 2),
+                                      round((df$Median[3]-df$Median[2])/df$Median[2]*100, digits = 2),
+                                      round((df$Median[6]-df$Median[4])/df$Median[4]*100, digits = 2),
+                                      round((df$Median[6]-df$Median[5])/df$Median[5]*100, digits = 2))
+           
+paste0(df$Sample[1], " (Median:", df$Median[1], ") to ", df$Sample[3], " (Median:", df$Median[3], "): ", Percentage_decreased_to_LAD_group[1])
+
+paste0(df$Sample[2], " (Median:", df$Median[2], ") to ", df$Sample[3], " (Median:", df$Median[3], "): ", Percentage_decreased_to_LAD_group[2])
+
+paste0(df$Sample[4], " (Median:", df$Median[4], ") to ", df$Sample[6], " (Median:", df$Median[6], "): ", Percentage_decreased_to_LAD_group[3])
+
+paste0(df$Sample[5], " (Median:", df$Median[5], ") to ", df$Sample[6], " (Median:", df$Median[6], "): ", Percentage_decreased_to_LAD_group[4])
+
+```
+
+## Figure ED3e: LAD-loss, gain, same in all cell types
+### Figure ED3e
+
+```{r Generate plot for GW17 LAD changing regions - violin plot with rc0 and no filtered}
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+######## Generate file list ###########
+fileList_LAD <- data.frame(
+  file = c(rep("LADloss", 3),
+           rep("LADgain", 3),
+           rep("LADsame", 3)),
+  sample = rep(c("RG_TPM_mean",
+                 "IPC_TPM_mean",
+                 "EN_TPM_mean"), 3),
+  name = c("RG_LAD-loss",
+           "IPC_LAD-loss",
+           "EN_LAD-loss",
+           "RG_LAD-gain",
+           "IPC_LAD-gain",
+           "EN_LAD-gain",
+           "RG_LAD-same",
+           "IPC_LAD-same",
+           "EN_LAD-same"),
+  Cell_type = rep(c("RG",
+                    "IPC",
+                    "EN"), 3),
+  Regions = c(rep("LAD-loss", 3),
+           rep("LAD-gain", 3),
+           rep("LAD-same", 3)))
+
+filename_LAD = "RG-IPC-EN_LAD_regions_change_TPM"
+
+# Load gene expression ########
+
+# TPM with no filter ####
+
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, -c(1, 3, 4, 5, 6, 7, 8, 22, 23, 24, 25)] -> TPM
+
+
+rowMeans(cbind(TPM$YS_RG_R1_TPM,
+               TPM$YS_RG_R2_TPM,
+               TPM$YS_RG_R3_TPM,
+               TPM$YS_RG_R4_TPM)
+         ) -> RG_TPM_mean
+
+rowMeans(cbind(TPM$YS_IPC_R1_TPM,
+               TPM$YS_IPC_R2_TPM,
+               TPM$YS_IPC_R3_TPM,
+               TPM$YS_IPC_R4_TPM,
+               TPM$YS_IPC_R5_TPM,
+               TPM$YS_IPC_R6_TPM)
+         ) -> IPC_TPM_mean
+
+rowMeans(cbind(TPM$YS_EN_R1_TPM,
+               TPM$YS_EN_R2_TPM,
+               TPM$YS_EN_R3_TPM)
+         ) -> EN_TPM_mean
+
+cbind(TPM$ensembl_gene_id, RG_TPM_mean, IPC_TPM_mean, EN_TPM_mean) -> TPM_mean
+colnames(TPM_mean)[1] <- "ensembl_gene_id"
+
+
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+#Remove non-expressed genes (TPM=0 in all samples)
+as.data.frame(TPM_mean) -> TPM_mean
+as.numeric(TPM_mean$RG_TPM_mean) -> TPM_mean$RG_TPM_mean
+as.numeric(TPM_mean$IPC_TPM_mean) -> TPM_mean$IPC_TPM_mean
+as.numeric(TPM_mean$EN_TPM_mean) -> TPM_mean$EN_TPM_mean
+
+which(rowMeans(TPM_mean[, 2:4]) > 0) -> keep
+TPM_mean[keep, ] -> TPM_mean_filtered
+
+# Plotting ####
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:9) {
+  read.csv(paste0(sourcePath, fileList_LAD$file[n], "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM_mean,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  subset(t, select = fileList_LAD$sample[n]) -> t
+  na.omit(t) -> t
+  #log10(rowMeans(t[, 1:4]) + 0.5) -> t
+  #which(t > 0) -> keep
+  t[, ] -> t
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList_LAD$Cell_type[n], l), rep(fileList_LAD$Regions[n], l), rep(fileList_LAD$name[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList_LAD$name[n], fileList_LAD$Cell_type[n], fileList_LAD$file[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+c("TPM", "Cell_type", "Regions", "Name") -> colnames(df)
+df -> df_LAD_region
+
+c("Name", "Cell_type", "Regions", "Numbers") -> colnames(gene_number)
+gene_number -> gene_number_LAD_region
+
+######## plotting ############
+# gene expression
+df_LAD_region$Cell_type <- factor(df_LAD_region$Cell_type, levels = c("RG", "IPC", "EN"))
+
+df_LAD_region$Regions <- factor(df_LAD_region$Regions, levels = c("LAD-loss", "LAD-gain", "LAD-same"))
+
+df_LAD_region$Name <- factor(df_LAD_region$Name, levels = fileList_LAD$name)
+
+df_LAD_region$TPM <- as.numeric(df_LAD_region$TPM)
+
+my_comparisons <- list(
+  c("RG_LAD-loss", "IPC_LAD-loss"),
+  c("RG_LAD-loss", "EN_LAD-loss"),
+  c("IPC_LAD-loss", "EN_LAD-loss"),
+  c("RG_LAD-gain", "IPC_LAD-gain"),
+  c("RG_LAD-gain", "EN_LAD-gain"),
+  c("IPC_LAD-gain", "EN_LAD-gain"),
+  c("RG_LAD-same", "IPC_LAD-same"),
+  c("RG_LAD-same", "EN_LAD-same"),
+  c("IPC_LAD-same", "EN_LAD-same"))
+
+
+# Violin plot - original ####
+ggplot(df_LAD_region, aes(x = Name, y = TPM, fill = Cell_type)) +
+  geom_violin(alpha = 0.3) +
+  #geom_sina(aes(col = Cell_type),
+  #          method = 'dense',
+  #          size =0.0001) +
+  stat_summary(fun = "mean",
+               geom = "crossbar",
+               width = 0.3,
+               position = position_dodge(width = 0.9),
+               colour = "black") +
+#  geom_dotplot(binaxis='y',
+#               stackdir='center',
+#               binwidth = 1/10) +
+  labs(y = "TPM") +
+  scale_y_continuous(breaks = seq(0, 200, by = 20)) +
+  expand_limits(y = 10) +
+  theme_classic() + 
+  theme(axis.text.x= element_text(size = 15, angle = 45, vjust = 1, hjust = 1),
+        plot.margin = margin(t = 30,  # Top margin
+                             r = 60,  # Right margin
+                             b = 10,  # Bottom margin
+                             l = 50)) + # Left margin))
+  
+  geom_signif(data=df_LAD_region,
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = rep(c(90, 100, 110), 3),
+              test = wilcox.test)
+
+ggsave(paste0(outPath, filename_LAD, "_gene_exp_newlist_violinMean_nodot.pdf"),
+       width = 50, height = 50, units = "cm")
+
+
+# plot with Exact pvalue
+pairwise.wilcox.test(df_LAD_region$TPM, df_LAD_region$Name, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_LAD_region, aes(x = Name, y = TPM, fill = Cell_type)) +
+  geom_violin(alpha = 0.3) +
+  stat_summary(fun = "mean",
+               geom = "crossbar",
+               width = 0.3,
+               position = position_dodge(width = 0.9),
+               colour = "black") +
+  labs(y = "TPM") +
+  scale_y_continuous(breaks = seq(0, 200, by = 20)) +
+  expand_limits(y = 10) +
+  theme_classic() + 
+  theme(axis.text.x= element_text(size = 15, angle = 45, vjust = 1, hjust = 1),
+        plot.margin = margin(t = 30,  # Top margin
+                             r = 60,  # Right margin
+                             b = 10,  # Bottom margin
+                             l = 50)) + # Left margin))
+  
+  geom_signif(data=df_LAD_region,
+              comparisons = my_comparisons,
+              y_position = rep(c(90, 100, 110), 3),
+              annotations = p_values,
+              textsize = 12)
+
+ggsave(paste0(outPath, filename_LAD, "_gene_exp_newlist_violinMean_pval.pdf"),
+       width = 50, height = 50, units = "cm")
+
+
+ ### Gene number ####
+gene_number_LAD_region$Cell_type <- factor(gene_number_LAD_region$Cell_type, levels =c("RG",
+                                                                                    "IPC",
+                                                                                    "EN"))
+gene_number_LAD_region$Regions <- factor(gene_number_LAD_region$Regions, levels = c("LADloss",
+                                                                                    "LADgain",
+                                                                                    "LADsame"))
+
+gene_number_LAD_region$Numbers <- as.numeric(gene_number_LAD_region$Numbers)
+
+ggplot(gene_number_LAD_region,
+       aes(x=Regions,
+           y=Numbers,
+           fill = Cell_type)) +
+  geom_bar(stat = "identity", position=position_dodge(), linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=Numbers), vjust=-0.5, color="black",
+            position = position_dodge(0.9), size=2)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename_LAD, "_gene_number_newlist.pdf"),
+       width = 20, height = 15, units = "cm")
+
+
+
+
+```
+
+## Figure: LAD, non-LAD/non-SPAD, SPAD in all cell types
+### Figure 2a
+```{r LAD - non-LAD/non-SPAD - SPAD}
+######## Generate file list ###########
+fileList <- data.frame(
+  file = c("RG-LAD",
+           "RG-interLADnonSPAD",
+           "RG-SPAD",
+           "IPC-LAD-TSS",
+           "IPC-interLADnonSPAD-TSS",
+           "IPC-SPAD-TSS",
+           "EN-LAD",
+           "EN-interLADnonSPAD",
+           "EN-SPAD"),
+  sample = c(rep("RG_TPM_mean", 3),
+             rep("IPC_TPM_mean", 3),
+             rep("EN_TPM_mean", 3)),
+  name = c("RG_LAD",
+           "RG_non-LAD/non-SPAD",
+           "RG",
+           "IPC_LAD",
+           "IPC_non-LAD/non-SPAD",
+           "IPC",
+           "EN_LAD",
+           "EN_non-LAD/non-SPAD",
+           "EN"),
+  Cell_type = c(rep("RG", 3),
+             rep("IPC", 3),
+             rep("EN", 3)),
+  Regions = rep(c("LAD",
+                  "non-LAD/non-SPAD",
+                  "SPAD"), 3))
+
+filename = "SPAD_regions_TPM"
+
+#### Load gene expression ########
+#TPM
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, -c(1, 3, 4, 5, 6, 7, 8, 22, 23, 24, 25)] -> TPM
+
+rowMeans(cbind(TPM$YS_RG_R1_TPM,
+               TPM$YS_RG_R2_TPM,
+               TPM$YS_RG_R3_TPM,
+               TPM$YS_RG_R4_TPM)
+         ) -> RG_TPM_mean
+
+rowMeans(cbind(TPM$YS_IPC_R1_TPM,
+               TPM$YS_IPC_R2_TPM,
+               TPM$YS_IPC_R3_TPM,
+               TPM$YS_IPC_R4_TPM,
+               TPM$YS_IPC_R5_TPM,
+               TPM$YS_IPC_R6_TPM)
+         ) -> IPC_TPM_mean
+
+rowMeans(cbind(TPM$YS_EN_R1_TPM,
+               TPM$YS_EN_R2_TPM,
+               TPM$YS_EN_R3_TPM)
+         ) -> EN_TPM_mean
+
+cbind(TPM$ensembl_gene_id, RG_TPM_mean, IPC_TPM_mean, EN_TPM_mean) -> TPM_mean
+colnames(TPM_mean)[1] <- "ensembl_gene_id"
+
+
+
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+as.data.frame(TPM_mean) -> TPM_mean
+as.numeric(TPM_mean$RG_TPM_mean) -> TPM_mean$RG_TPM_mean
+as.numeric(TPM_mean$IPC_TPM_mean) -> TPM_mean$IPC_TPM_mean
+as.numeric(TPM_mean$EN_TPM_mean) -> TPM_mean$EN_TPM_mean
+
+
+
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:9) {
+  read.csv(paste0(sourcePath, fileList$file[n], "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM_mean,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  subset(t, select = fileList$sample[n]) -> t
+  na.omit(t) -> t
+  #which(t > 0) -> keep
+  t[, ] -> t
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList$Cell_type[n], l), rep(fileList$Regions[n], l), rep(fileList$name[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList$name[n], fileList$Cell_type[n], fileList$Regions[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+c("TPM", "Cell_type", "Regions", "Name") -> colnames(df)
+df -> df_region
+
+c("Name", "Cell_type", "Regions", "Numbers") -> colnames(gene_number)
+gene_number -> gene_number_region
+
+######## plotting ############
+# gene expression
+df_region$Cell_type <- factor(df_region$Cell_type, levels = c("RG", "IPC", "EN"))
+
+df_region$Regions <- factor(df_region$Regions, levels = c("LAD", "non-LAD/non-SPAD", "SPAD"))
+
+df_region$Name <- factor(df_region$Name, levels = fileList$name)
+
+df_region$TPM <- as.numeric(df_region$TPM)
+
+my_comparisons <- list(
+  c("LAD", "non-LAD/non-SPAD"),
+  c("LAD", "SPAD"),
+  c("non-LAD/non-SPAD", "SPAD"))
+
+# Original plot
+ggplot(df_region, aes(x=Regions, y=TPM, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb")) +
+  ylim(0, max(df_region$TPM)*1.5) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = c(38, 46, 54),
+              test = wilcox.test)
+  #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename, "_gene_exp.pdf"),
+       width = 20, height = 20, units = "cm")
+
+
+# with exact p value
+pairwise.wilcox.test(df_region$TPM, df_region$Regions, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(raw_p)
+})
+
+ggplot(df_region, aes(x=Regions, y=TPM, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb")) +
+  ylim(0, max(df_region$TPM)*1.5) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              y_position = c(38, 46, 54),
+              annotations = p_values)
+  #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename, "_gene_exp_pval.pdf"),
+       width = 20, height = 20, units = "cm")
+
+### Gene number ####
+gene_number_region$Cell_type <- factor(gene_number_region$Cell_type, levels =c("RG",
+                                                                                    "IPC",
+                                                                                    "EN"))
+gene_number_region$Regions <- factor(gene_number_region$Regions, levels = c("LAD", "non-LAD/non-SPAD", "SPAD"))
+
+gene_number_region$Name <- factor(gene_number_region$Name, levels = fileList$name)
+
+gene_number_region$Numbers <- as.numeric(gene_number_region$Numbers)
+
+ggplot(gene_number_region,
+       aes(x=Regions,
+           y=Numbers,
+           fill = Cell_type)) +
+  geom_bar(stat = "identity", position="stack", linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=Numbers), vjust=1.5, color="black",
+            position = position_stack(1), size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename, "_gene_number_filtered.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+### Figure 2d LAD to non-LAD/non-SPAD or SPAD
+
+```{r LAD to non-LAD/non-SPAD}
+#### Load gene expression ########
+#TPM
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, -c(1, 3, 4, 5, 6, 7, 8, 22, 23, 24, 25)] -> TPM
+
+rowMeans(cbind(TPM$YS_RG_R1_TPM,
+               TPM$YS_RG_R2_TPM,
+               TPM$YS_RG_R3_TPM,
+               TPM$YS_RG_R4_TPM)
+         ) -> RG_TPM_mean
+
+rowMeans(cbind(TPM$YS_IPC_R1_TPM,
+               TPM$YS_IPC_R2_TPM,
+               TPM$YS_IPC_R3_TPM,
+               TPM$YS_IPC_R4_TPM,
+               TPM$YS_IPC_R5_TPM,
+               TPM$YS_IPC_R6_TPM)
+         ) -> IPC_TPM_mean
+
+rowMeans(cbind(TPM$YS_EN_R1_TPM,
+               TPM$YS_EN_R2_TPM,
+               TPM$YS_EN_R3_TPM)
+         ) -> EN_TPM_mean
+
+cbind(TPM$ensembl_gene_id, RG_TPM_mean, IPC_TPM_mean, EN_TPM_mean) -> TPM_mean
+colnames(TPM_mean)[1] <- "ensembl_gene_id"
+
+
+######## Generate file list ###########
+fileList <- data.frame(
+  file = c("LADtoiLADnonSPAD",
+           "LADtoSPAD"),
+  sample = rep("EN_TPM/RG_TPM", 2),
+  name = c("LAD-to-non-SPAD",
+           "LAD-to-SPAD"))
+
+filename = "SPAD_regions_change_foldchange"
+
+######## plotting ###########
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+#Remove non-expressed genes (TPM=0 in all samples)
+as.data.frame(TPM_mean) -> TPM_mean
+as.numeric(TPM_mean$RG_TPM_mean) -> TPM_mean$RG_TPM_mean
+as.numeric(TPM_mean$IPC_TPM_mean) -> TPM_mean$IPC_TPM_mean
+as.numeric(TPM_mean$EN_TPM_mean) -> TPM_mean$EN_TPM_mean
+
+which(rowMeans(TPM_mean[, 2:4]) > 0) -> keep
+TPM_mean[keep, ] -> TPM_mean_filtered
+
+
+fun_median <- function(x){
+  return(data.frame(y=median(x),label=round(median(x,na.rm=T), digits = 2)))}
+
+fun_quantile <- function(x){
+  return(data.frame(y=quantile(x, probs = c(.25, .75)),label=round(quantile(x, probs = c(.25, .75)), digit = 2)))}
+
+
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:2) {
+  read.csv(paste0(sourcePath, fileList$file[n], "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM_mean_filtered,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  t$EN_TPM_mean/t$RG_TPM_mean -> t
+  na.omit(t) -> t
+  #which(t > 0) -> keep
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList$name[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList$name[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+c("Folgchange (EN/RG)", "Regions") -> colnames(df)
+df -> df_region
+
+c("Regions", "Numbers") -> colnames(gene_number)
+gene_number -> gene_number_region
+
+######## plotting ############
+# gene expression
+
+df_region$Regions <- factor(df_region$Regions, levels = c("LAD-to-non-SPAD", "LAD-to-SPAD"))
+
+df_region$`Folgchange (EN/RG)` <- as.numeric(df_region$`Folgchange (EN/RG)`)
+
+my_comparisons <- list(
+  c("LAD-to-non-SPAD", "LAD-to-SPAD"))
+
+# Original plot
+ggplot(df_region, aes(x=Regions, y=`Folgchange (EN/RG)`, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "orange",
+                             "#4a7dbb")) +
+  ylim(0, max(df_region$`Folgchange (EN/RG)`)*1.5) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = c(10),
+              test = wilcox.test) +
+  stat_summary(fun.data = fun_median, geom="text", hjust=3, size = 4) +
+  stat_summary(fun.data = fun_quantile, geom="text", hjust=3, size = 4)
+  #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename, "_gene_exp_filtered_labeled.pdf"),
+       width = 20, height = 20, units = "cm")
+
+hist(subset(df_region, Regions == "LAD", select = TPM))
+hist(subset(df_region, Regions == "non-LAD/non-SPAD", select = TPM))
+hist(subset(df_region, Regions == "SPAD", select = TPM))
+
+
+
+# With exact p value
+pairwise.wilcox.test(df_region$`Folgchange (EN/RG)`, df_region$Regions, p.adjust.method="none") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_region, aes(x=Regions, y=`Folgchange (EN/RG)`, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "orange",
+                             "#4a7dbb")) +
+  ylim(0, max(df_region$`Folgchange (EN/RG)`)*1.5) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              y_position = c(10),
+              annotation = p_values)
+
+ggsave(paste0(outPath, filename, "_gene_exp_filtered_pval.pdf"),
+       width = 20, height = 20, units = "cm")
+
+
+
+### Gene number ####
+
+gene_number_region$Regions <- factor(gene_number_region$Regions, levels = c("LAD-to-non-SPAD", "LAD-to-SPAD"))
+
+gene_number_region$Numbers <- as.numeric(gene_number_region$Numbers)
+
+ggplot(gene_number_region,
+       aes(x=Regions,
+           y=Numbers,
+           fill = Regions)) +
+  geom_bar(stat = "identity", position="stack", linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=Numbers), vjust=1.5, color="black",
+            position = position_stack(1), size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "orange",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename, "_gene_number_filtered.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+### Figure ED2d LAD, non-LAD in all cell types - seperate`
+
+```{r *FIGED2* Gene expression - log10TPM }
+#### Load gene expression ########
+#TPM
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, -c(1, 3, 4, 5, 6, 7, 8, 22, 23, 24, 25)] -> TPM
+
+rowMeans(cbind(TPM$YS_RG_R1_TPM,
+               TPM$YS_RG_R2_TPM,
+               TPM$YS_RG_R3_TPM,
+               TPM$YS_RG_R4_TPM)
+         ) -> RG_TPM_mean
+
+rowMeans(cbind(TPM$YS_IPC_R1_TPM,
+               TPM$YS_IPC_R2_TPM,
+               TPM$YS_IPC_R3_TPM,
+               TPM$YS_IPC_R4_TPM,
+               TPM$YS_IPC_R5_TPM,
+               TPM$YS_IPC_R6_TPM)
+         ) -> IPC_TPM_mean
+
+rowMeans(cbind(TPM$YS_EN_R1_TPM,
+               TPM$YS_EN_R2_TPM,
+               TPM$YS_EN_R3_TPM)
+         ) -> EN_TPM_mean
+
+cbind(TPM$ensembl_gene_id, RG_TPM_mean, IPC_TPM_mean, EN_TPM_mean) -> TPM_mean
+colnames(TPM_mean)[1] <- "ensembl_gene_id"
+
+
+######## Generate file list ###########
+fileList_LAD <- data.frame(
+  file = c("RG-LAD",
+           "RG-interLAD",
+           "IPC-LAD-TSS",
+           "IPC-interLAD-TSS",
+           "EN-LAD",
+           "EN-interLAD"),
+  sample = c(rep("RG_TPM_mean", 2),
+             rep("IPC_TPM_mean", 2),
+             rep("EN_TPM_mean", 2)),
+  name = c("RG_LAD",
+           "RG_non-LAD",
+           "IPC_LAD",
+           "IPC_non-LAD",
+           "EN_LAD",
+           "EN_non-LAD"),
+  Cell_type = c(rep("RG", 2),
+             rep("IPC", 2),
+             rep("EN", 2)),
+  Regions = rep(c("LAD",
+                  "non-LAD"), 3))
+
+filename_LAD = "RG-IPC-EN_LAD_regions_TPM"
+
+
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+#Remove non-expressed genes (TPM=0 in all samples)
+as.data.frame(TPM_mean) -> TPM_mean
+as.numeric(TPM_mean$RG_TPM_mean) -> TPM_mean$RG_TPM_mean
+as.numeric(TPM_mean$IPC_TPM_mean) -> TPM_mean$IPC_TPM_mean
+as.numeric(TPM_mean$EN_TPM_mean) -> TPM_mean$EN_TPM_mean
+
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:6) {
+  read.csv(paste0(sourcePath, fileList_LAD$file[n], "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM_mean,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  subset(t, select = fileList_LAD$sample[n]) -> t
+  log10(t+1) -> t
+  na.omit(t) -> t
+  #which(t > 0) -> keep
+  t[, ] -> t
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList_LAD$Cell_type[n], l), rep(fileList_LAD$Regions[n], l), rep(fileList_LAD$name[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList_LAD$name[n], fileList_LAD$Cell_type[n], fileList_LAD$Regions[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+c("log10(TPM+pseudo)", "Cell_type", "Regions", "Name") -> colnames(df)
+df -> df_LAD_region
+
+c("Name", "Cell_type", "Regions", "Numbers") -> colnames(gene_number)
+gene_number -> gene_number_LAD_region
+
+
+df_LAD_region$Cell_type <- factor(df_LAD_region$Cell_type, levels = c("RG", "IPC", "EN"))
+
+df_LAD_region$Regions <- factor(df_LAD_region$Regions, levels = c("LAD", "non-LAD"))
+
+df_LAD_region$Name <- factor(df_LAD_region$Name, levels = fileList_LAD$name)
+
+df_LAD_region$`log10(TPM+pseudo)` <- as.numeric(df_LAD_region$`log10(TPM+pseudo)`)
+
+my_comparisons <- list(
+  c("RG_LAD", "RG_non-LAD"),
+  c("IPC_LAD", "IPC_non-LAD"),
+  c("EN_LAD", "EN_non-LAD"))
+
+filename_LAD = "RG-IPC-EN_LAD_regions_log10(TPM+pseudo)"
+
+# Original plot
+ggplot(df_LAD_region, aes(x=Name, y=`log10(TPM+pseudo)`, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb")) +
+  ylim(0, max(df_LAD_region$`log10(TPM+pseudo)`)*1.5) +
+  geom_signif(data=df_LAD_region,
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = c(4),
+              test = wilcox.test)
+  #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename_LAD, "_gene_exp.pdf"),
+       width = 20, height = 20, units = "cm")
+
+hist(subset(df_LAD_region, Regions == "LAD", select = TPM))
+hist(subset(df_LAD_region, Regions == "non-LAD/non-SPAD", select = TPM))
+hist(subset(df_LAD_region, Regions == "SPAD", select = TPM))
+
+
+# With exact p value
+pairwise.wilcox.test(df_LAD_region$`log10(TPM+pseudo)`, df_LAD_region$Name, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_LAD_region, aes(x=Name, y=`log10(TPM+pseudo)`, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb")) +
+  ylim(0, max(df_LAD_region$`log10(TPM+pseudo)`)*1.5) +
+  geom_signif(data=df_LAD_region,
+              comparisons = my_comparisons,
+              y_position = c(4),
+              annotations = p_values)
+  #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename_LAD, "_gene_exp_pval.pdf"),
+       width = 20, height = 20, units = "cm")
+
+### Gene number ####
+gene_number_LAD_region$Cell_type <- factor(gene_number_LAD_region$Cell_type, levels =c("RG",
+                                                                                    "IPC",
+                                                                                    "EN"))
+gene_number_LAD_region$Regions <- factor(gene_number_LAD_region$Regions, levels = c("LAD", "non-LAD"))
+
+gene_number_LAD_region$Name <- factor(gene_number_LAD_region$Name, levels = fileList_LAD$name)
+
+gene_number_LAD_region$Numbers <- as.numeric(gene_number_LAD_region$Numbers)
+
+ggplot(gene_number_LAD_region,
+       aes(x=Name,
+           y=Numbers,
+           fill = Cell_type)) +
+  geom_bar(stat = "identity", position="stack", linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=Numbers), vjust=1.5, color="black",
+            position = position_stack(1), size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename_LAD, "_gene_number_filtered.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+## Figure ED6c: Plot isoform diversity, gene length, exon numbers
+
+```{r Generate reference files with gene, isoform numbers, gene length and exon numbers}
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+#annotate file "readcount"
+#install.packages("BiocManager")
+install.packages("promises")
+library(BiocManager)
+library(devtools)
+
+#BiocManager::install("biomaRt")
+
+#If not working, try downgrade dbplyr
+#install.packages("devtools")
+devtools::install_version("dbplyr", version = "2.3.4")
+
+
+library(dbplyr)
+library(biomaRt)
+
+# Get data from ensembl version 114
+ensembl <- useEnsembl(biomart = "ensembl", 
+                      dataset = "hsapiens_gene_ensembl", 
+                      version = 114)
+
+listAttributes(ensembl) -> att
+
+
+# Build transcript table based on database annotation (did not consider actual transcript expression)
+read.csv(paste0(outPath, "TPM.csv"), header = T) -> TPM
+TPM$gene_id -> ID
+
+transcript_table <- getBM(filters = "ensembl_gene_id_version",
+                    attributes = c("ensembl_gene_id_version", "ensembl_gene_id", "hgnc_symbol", "description", "transcript_gencode_basic",
+                                   "transcript_primary_basic",
+                                   "ensembl_transcript_id",
+                                   "transcript_count",
+                                   "transcript_length",
+                                   "transcript_biotype",
+                                   "gene_biotype"),
+                    values = ID,
+                    mart = ensembl,
+                    uniqueRows = T)
+
+
+
+gene_list_all <- transcript_table$ensembl_gene_id[!duplicated(transcript_table$ensembl_gene_id)]
+
+
+# Get transcript number for each genes, all types included
+
+gene_transcript_count_all <- getBM(filters = "ensembl_gene_id_version",
+                    attributes = c("ensembl_gene_id_version", "ensembl_gene_id", 
+                                   "transcript_count"),
+                    values = ID,
+                    mart = ensembl,
+                    uniqueRows = T)
+
+transcript_number_all <- subset(gene_transcript_count_all, select = c("ensembl_gene_id", "transcript_count"))
+colnames(transcript_number_all) <- c("geneid", "transcript_number")
+
+
+# Get gene transcript length by average all transcripts for each gene. ####
+df <- data.frame()
+for (gene in gene_list_all) {
+  subset(transcript_table, ensembl_gene_id==gene) -> sub
+  mean(sub$transcript_length) -> m
+  cbind(gene, m) -> l
+  rbind(df, l) -> df
+}
+colnames(df) <- c("geneid", "transcript_length_mean")
+transcript_length_all <- df
+
+```
+
+### Figure ED6c isoform numbers
+
+```{r Plotting using genes isoform numbers from the database - all}
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+######## Generate file list - for isoform number ###########
+fileList <- data.frame(
+  file = c("RG-LAD",
+           "RG-interLADnonSPAD",
+           "RG-SPAD",
+           "IPC-LAD-TSS",
+           "IPC-interLADnonSPAD-TSS",
+           "IPC-SPAD-TSS",
+           "EN-LAD",
+           "EN-interLADnonSPAD",
+           "EN-SPAD"),
+  sample = c(rep("RG_isoform_numbers_mean", 3),
+             rep("IPC_isoform_numbers_mean", 3),
+             rep("EN_isoform_numbers_mean", 3)),
+  name = c("RG_LAD",
+           "RG_non-LAD/non-SPAD",
+           "RG",
+           "IPC_LAD",
+           "IPC_non-LAD/non-SPAD",
+           "IPC",
+           "EN_LAD",
+           "EN_non-LAD/non-SPAD",
+           "EN"),
+  Cell_type = c(rep("RG", 3),
+             rep("IPC", 3),
+             rep("EN", 3)),
+  Regions = rep(c("LAD",
+                  "non-LAD/non-SPAD",
+                  "SPAD"), 3))
+
+filename = "LAD_iLAD_SPAD_regions"
+
+
+
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:9) {
+  read.csv(paste0(sourcePath, fileList$file[n], "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, transcript_number_all,
+        by.x = "V6",
+        by.y = "geneid",
+        all.x = T) -> t
+  subset(t, select = transcript_number) -> t
+  na.omit(t) -> t
+  #which(t > 0) -> keep
+  t[, ] -> t
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList$Cell_type[n], l), rep(fileList$Regions[n], l), rep(fileList$name[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList$name[n], fileList$Cell_type[n], fileList$Regions[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+c("Transcript_numbers", "Cell_type", "Regions", "Name") -> colnames(df)
+df -> df_region
+
+c("Name", "Cell_type", "Regions", "Numbers") -> colnames(gene_number)
+gene_number -> gene_number_region
+
+######## plotting ############
+# gene expression
+df_region$Cell_type <- factor(df_region$Cell_type, levels = c("RG", "IPC", "EN"))
+
+df_region$Regions <- factor(df_region$Regions, levels = c("LAD", "non-LAD/non-SPAD", "SPAD"))
+
+df_region$Name <- factor(df_region$Name, levels = fileList$name)
+
+df_region$Transcript_numbers <- as.numeric(df_region$Transcript_numbers)
+
+my_comparisons <- list(
+  c("LAD", "non-LAD/non-SPAD"),
+  c("LAD", "SPAD"),
+  c("non-LAD/non-SPAD", "SPAD"))
+
+# Original
+ggplot(df_region, aes(x=Regions, y=Transcript_numbers, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("#c3c1c7",
+                             "#4a7dbb",
+                             "orange")) +
+  ylim(0, 30) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = c(20, 23, 26),
+              test = wilcox.test)
+  #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename, "_all_transcript_number.pdf"),
+       width = 20, height = 20, units = "cm")
+
+# With p value
+pairwise.wilcox.test(df_region$Transcript_numbers, df_region$Regions, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_region, aes(x=Regions, y=Transcript_numbers, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("#c3c1c7",
+                             "#4a7dbb",
+                             "orange")) +
+  ylim(0, 30) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              y_position = c(20, 23, 26),
+              annotations = p_values)
+  #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename, "_transcript_number_all_pval.pdf"),
+       width = 20, height = 20, units = "cm")
+
+
+hist(subset(df_region, Regions == "LAD", select = TPM))
+hist(subset(df_region, Regions == "non-LAD/non-SPAD", select = TPM))
+hist(subset(df_region, Regions == "SPAD", select = TPM))
+
+
+### Gene number ####
+gene_number_region$Cell_type <- factor(gene_number_region$Cell_type, levels =c("RG",
+                                                                                    "IPC",
+                                                                                    "EN"))
+gene_number_region$Regions <- factor(gene_number_region$Regions, levels = c("LAD", "non-LAD/non-SPAD", "SPAD"))
+
+gene_number_region$Name <- factor(gene_number_region$Name, levels = fileList$name)
+
+gene_number_region$Numbers <- as.numeric(gene_number_region$Numbers)
+
+ggplot(gene_number_region,
+       aes(x=Regions,
+           y=Numbers,
+           fill = Cell_type)) +
+  geom_bar(stat = "identity", position="stack", linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=Numbers), vjust=1.5, color="black",
+            position = position_stack(1), size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename, "all_transcript_number_gene_number.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+### Figure ED6c gene length calculated from transcripts
+
+```{r Plotting using protein coding genes length from the database, averaging all transcript lengths}
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+######## Generate file list - for gene length ###########
+fileList <- data.frame(
+  file = c("GRCh38-protein-coding",
+           "RG-LAD",
+           "RG-interLADnonSPAD",
+           "RG-SPAD",
+           "GRCh38-protein-coding",
+           "IPC-LAD-TSS",
+           "IPC-interLADnonSPAD-TSS",
+           "IPC-SPAD-TSS",
+           "GRCh38-protein-coding",
+           "EN-LAD",
+           "EN-interLADnonSPAD",
+           "EN-SPAD"),
+  sample = c(rep("RG_isoform_length_mean", 4),
+             rep("IPC_isoform_length_mean", 4),
+             rep("EN_isoform_length_mean", 4)),
+  name = c("RG_WG",
+           "RG_LAD",
+           "RG_non-LAD/non-SPAD",
+           "RG_SPAD",
+           "IPC_WG",
+           "IPC_LAD",
+           "IPC_non-LAD/non-SPAD",
+           "IPC_SPAD",
+           "EN_WG",
+           "EN_LAD",
+           "EN_non-LAD/non-SPAD",
+           "EN_SPAD"),
+  Cell_type = c(rep("RG", 4),
+             rep("IPC", 4),
+             rep("EN", 4)),
+  Regions = rep(c("WG",
+                  "LAD",
+                  "non-LAD/non-SPAD",
+                  "SPAD"), 3))
+
+filename = "LAD_iLAD_SPAD_regions"
+
+# data organization ####
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:12) {
+  read.csv(paste0(sourcePath, fileList$file[n], "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, transcript_length_all,
+        by.x = "V6",
+        by.y = "geneid",
+        all.x = T) -> t
+  subset(t, select = transcript_length_mean) -> t
+  na.omit(t) -> t
+  t[,] -> t
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList$Cell_type[n], l), rep(fileList$Regions[n], l), rep(fileList$name[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList$name[n], fileList$Cell_type[n], fileList$Regions[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+c("Transcript_length_per_gene", "Cell_type", "Regions", "Name") -> colnames(df)
+df -> df_region
+
+c("Name", "Cell_type", "Regions", "Numbers") -> colnames(gene_number)
+gene_number -> gene_number_region
+
+######## plotting ############
+# gene expression
+df_region$Cell_type <- factor(df_region$Cell_type, levels = c("RG", "IPC", "EN"))
+
+df_region$Regions <- factor(df_region$Regions, levels = c("WG", "LAD", "non-LAD/non-SPAD", "SPAD"))
+
+df_region$Name <- factor(df_region$Name, levels = fileList$name)
+
+df_region$Transcript_length_per_gene <- as.numeric(df_region$Transcript_length_per_gene)
+
+my_comparisons <- list(
+  c(fileList$Regions[1], fileList$Regions[2]),
+  c(fileList$Regions[1], fileList$Regions[3]),
+  c(fileList$Regions[1], fileList$Regions[4])
+  )
+
+# Original
+ggplot(df_region, aes(x=Regions, y=Transcript_length_per_gene, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb",
+                             "orange")) +
+  ylim(0, 12000) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = c(8500, 9500, 10500),
+              test = wilcox.test)
+   #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename, "_transcript_length_all.pdf"),
+       width = 20, height = 20, units = "cm")
+
+
+
+
+# With exact p-value
+pairwise.wilcox.test(df_region$Transcript_length_per_gene, df_region$Regions, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_region, aes(x=Regions, y=Transcript_length_per_gene, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb",
+                             "orange")) +
+  ylim(0, 12000) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              y_position = c(8500, 9500, 10500),
+              annotations = p_values)
+   #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename, "_transcript_length_all_pval.pdf"),
+       width = 20, height = 20, units = "cm")
+
+### Gene number ####
+gene_number_region$Cell_type <- factor(gene_number_region$Cell_type, levels =c("RG",
+                                                                                "IPC",
+                                                                                "EN"))
+gene_number_region$Regions <- factor(gene_number_region$Regions, levels = c("WG", "LAD", "non-LAD/non-SPAD", "SPAD"))
+
+gene_number_region$Name <- factor(gene_number_region$Name, levels = fileList$name)
+
+gene_number_region$Numbers <- as.numeric(gene_number_region$Numbers)
+
+ggplot(gene_number_region,
+       aes(x=Regions,
+           y=Numbers,
+           fill = Cell_type)) +
+  geom_bar(stat = "identity", position="stack", linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=Numbers), vjust=1.5, color="black",
+            position = position_stack(1), size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename, "_all_transcript_length_gene_numbers.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+
+## Figure ED2d: LAD, non-LAD in all cell types - GW20
+
+```{Bash generate regions for GW20}
+
+cp /nfs/esemenza/LAD-human-neurogenesis/human-brain/new-domain/GW20* /nfs/serena/bed/labshared/Biv_genes_es/Regions/
+  
+#RG
+  
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Regions/GW20_RG_repavg.LAD.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_RG_repavg.LAD-TSS.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed -b /nfs/serena/bed/labshared/Biv_genes_es/GW20_RG_repavg.LAD-TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_RG_repavg.LAD-gene.bed
+
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Regions/GW20_RG_repavg.interLAD.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_RG_repavg.interLAD-TSS.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed -b /nfs/serena/bed/labshared/Biv_genes_es/GW20_RG_repavg.interLAD-TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_RG_repavg.interLAD-gene.bed
+
+
+#IPC
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Regions/GW20_IPC_repavg.LAD.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_IPC_repavg.LAD-TSS.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed -b /nfs/serena/bed/labshared/Biv_genes_es/GW20_IPC_repavg.LAD-TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_IPC_repavg.LAD-gene.bed
+
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Regions/GW20_IPC_repavg.interLAD.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_IPC_repavg.interLAD-TSS.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed -b /nfs/serena/bed/labshared/Biv_genes_es/GW20_IPC_repavg.interLAD-TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_IPC_repavg.interLAD-gene.bed
+
+
+#EN
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Regions/GW20_EN_repavg.LAD.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_EN_repavg.LAD-TSS.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed -b /nfs/serena/bed/labshared/Biv_genes_es/GW20_EN_repavg.LAD-TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_EN_repavg.LAD-gene.bed
+
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Regions/GW20_EN_repavg.interLAD.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_EN_repavg.interLAD-TSS.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed -b /nfs/serena/bed/labshared/Biv_genes_es/GW20_EN_repavg.interLAD-TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_EN_repavg.interLAD-gene.bed
+
+
+```
+
+### Figure ED2d
+```{r *FIGED2* Plotting gene expression - log10TPM}
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+#### Load gene expression ########
+#TPM
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, c(28, 3, 4, 5, 6, 7, 8)] -> TPM
+
+rowMeans(cbind(TPM$G20_RG_R1_TPM,
+               TPM$G20_RG_R2_TPM)
+         ) -> RG_TPM_mean
+
+rowMeans(cbind(TPM$G20_IPC_R1_TPM,
+               TPM$G20_IPC_R2_TPM)
+         ) -> IPC_TPM_mean
+
+rowMeans(cbind(TPM$G20_EN_R1_TPM,
+               TPM$G20_EN_R2_TPM)
+         ) -> EN_TPM_mean
+
+cbind(TPM$ensembl_gene_id, RG_TPM_mean, IPC_TPM_mean, EN_TPM_mean) -> TPM_mean
+colnames(TPM_mean)[1] <- "ensembl_gene_id"
+
+
+######## Generate file list ###########
+fileList <- data.frame(
+  file = c("RG_repavg.LAD",
+           "RG_repavg.interLAD",
+           "IPC_repavg.LAD",
+           "IPC_repavg.interLAD",
+           "EN_repavg.LAD",
+           "EN_repavg.interLAD"),
+  sample = c(rep("RG_TPM_mean", 2),
+             rep("IPC_TPM_mean", 2),
+             rep("EN_TPM_mean", 2)),
+  name = c("RG_LAD",
+           "RG_non-LAD",
+           "IPC_LAD",
+           "IPC_non-LAD",
+           "EN_LAD",
+           "EN_non-LAD"),
+  Cell_type = c(rep("RG", 2),
+             rep("IPC", 2),
+             rep("EN", 2)),
+  Regions = rep(c("LAD",
+                  "non-LAD"), 3))
+
+filename_LAD = "GW20_RG-IPC-EN_LAD_regions_TPM"
+
+### plotting - log10TPM ####
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:6) {
+  read.csv(paste0(sourcePath, "GW20_", fileList$file[n], "-gene.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM_mean,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  subset(t, select = fileList$sample[n]) -> t
+  as.numeric(t[, ]) -> t
+  log10(t+1) -> t
+  na.omit(t) -> t
+  #which(t > 0) -> keep
+
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList$Cell_type[n], l), rep(fileList$Regions[n], l), rep(fileList$name[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList$name[n], fileList$Cell_type[n], fileList$Regions[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+
+c("log10(TPM+pseudo)", "Cell_type", "Regions", "Name") -> colnames(df)
+df -> df_region
+
+c("Name", "Cell_type", "Regions", "Numbers") -> colnames(gene_number)
+gene_number -> gene_number_region
+
+# gene expression
+df_region$Cell_type <- factor(df_region$Cell_type, levels = c("RG", "IPC", "EN"))
+
+df_region$Regions <- factor(df_region$Regions, levels = c("LAD", "non-LAD"))
+
+df_region$Name <- factor(df_region$Name, levels = fileList$name)
+
+df_region$`log10(TPM+pseudo)` <- as.numeric(df_region$`log10(TPM+pseudo)`)
+
+my_comparisons <- list(
+  c("RG_LAD", "RG_non-LAD"),
+  c("IPC_LAD", "IPC_non-LAD"),
+  c("EN_LAD", "EN_non-LAD"))
+
+# Original plot
+ggplot(df_region, aes(x=Name, y=`log10(TPM+pseudo)`, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb")) +
+  ylim(0, 5) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = c(4, 4, 4),
+              test = wilcox.test)
+  #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename_LAD, "_log10(TPM+pseudo)_gene_exp.pdf"),
+       width = 20, height = 20, units = "cm")
+
+
+# With exact pvalue
+pairwise.wilcox.test(df_region$`log10(TPM+pseudo)`, df_region$Name, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_region, aes(x=Name, y=`log10(TPM+pseudo)`, fill=Regions)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb")) +
+  ylim(0, 5) +
+  geom_signif(data=df_region,
+              comparisons = my_comparisons,
+              y_position = c(4, 4, 4),
+              annotations = p_values)
+  #facet_wrap(~ Regions, scales = "free_x")
+
+ggsave(paste0(outPath, filename_LAD, "_log10(TPM+pseudo)_gene_exp_pval.pdf"),
+       width = 20, height = 20, units = "cm")
+
+### Gene number ####
+gene_number_region$Cell_type <- factor(gene_number_region$Cell_type, levels =c("RG",
+                                                                                    "IPC",
+                                                                                    "EN"))
+gene_number_region$Regions <- factor(gene_number_region$Regions, levels = c("LAD", "non-LAD"))
+
+gene_number_region$Name <- factor(gene_number_region$Name, levels = fileList$name)
+
+gene_number_region$Numbers <- as.numeric(gene_number_region$Numbers)
+
+ggplot(gene_number_region,
+       aes(x=Name,
+           y=Numbers,
+           fill = Cell_type)) +
+  geom_bar(stat = "identity", position="stack", linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=Numbers), vjust=1.5, color="black",
+            position = position_stack(1), size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename_LAD, "_log10(TPM+pseudo)_gene_number.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+## Figure ED3f: LAD changing in all cell types - GW20
+
+```{Bash generate regions for GW20}
+
+cp /nfs/esemenza/LAD-human-neurogenesis/human-brain/new-domain/GW20_LAD* /nfs/serena/bed/labshared/Biv_genes_es/Regions/
+  
+  
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Regions/GW20_LADloss.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_LADloss-TSS.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed -b /nfs/serena/bed/labshared/Biv_genes_es/GW20_LADloss-TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_LADloss-gene.bed
+
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Regions/GW20_LADgain.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_LADgain-TSS.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed -b /nfs/serena/bed/labshared/Biv_genes_es/GW20_LADgain-TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_LADgain-gene.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Regions/GW20_LADsame.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_LADsame-TSS.bed
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed -b /nfs/serena/bed/labshared/Biv_genes_es/GW20_LADsame-TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/GW20_LADsame-gene.bed
+
+
+
+```
+
+### Figure ED3f
+```{r *FIG* violin plot}
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_es/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/")
+
+#### Load gene expression ########
+#TPM
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, c(28, 3, 4, 5, 6, 7, 8)] -> TPM
+
+rowMeans(cbind(TPM$G20_RG_R1_TPM,
+               TPM$G20_RG_R2_TPM)
+         ) -> RG_TPM_mean
+
+rowMeans(cbind(TPM$G20_IPC_R1_TPM,
+               TPM$G20_IPC_R2_TPM)
+         ) -> IPC_TPM_mean
+
+rowMeans(cbind(TPM$G20_EN_R1_TPM,
+               TPM$G20_EN_R2_TPM)
+         ) -> EN_TPM_mean
+
+cbind(TPM$ensembl_gene_id, RG_TPM_mean, IPC_TPM_mean, EN_TPM_mean) -> TPM_mean
+colnames(TPM_mean)[1] <- "ensembl_gene_id"
+
+######## Generate file list ###########
+fileList_LAD <- data.frame(
+  file = c(rep("LADloss", 3),
+           rep("LADgain", 3),
+           rep("LADsame", 3)),
+  sample = rep(c("RG_TPM_mean",
+                 "IPC_TPM_mean",
+                 "EN_TPM_mean"), 3),
+  name = c("RG_LAD-loss",
+           "IPC_LAD-loss",
+           "EN_LAD-loss",
+           "RG_LAD-gain",
+           "IPC_LAD-gain",
+           "EN_LAD-gain",
+           "RG_LAD-same",
+           "IPC_LAD-same",
+           "EN_LAD-same"),
+  Cell_type = rep(c("RG",
+                    "IPC",
+                    "EN"), 3),
+  Regions = c(rep("LAD-loss", 3),
+           rep("LAD-gain", 3),
+           rep("LAD-same", 3)))
+
+filename_LAD = "GW20_RG-IPC-EN_LAD_regions_change_TPM"
+
+##### plotting #######
+
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+#Remove non-expressed genes (TPM=0 in all samples)
+as.data.frame(TPM_mean) -> TPM_mean
+as.numeric(TPM_mean$RG_TPM_mean) -> TPM_mean$RG_TPM_mean
+as.numeric(TPM_mean$IPC_TPM_mean) -> TPM_mean$IPC_TPM_mean
+as.numeric(TPM_mean$EN_TPM_mean) -> TPM_mean$EN_TPM_mean
+
+which(rowMeans(TPM_mean[, 2:4]) > 0) -> keep
+TPM_mean[keep, ] -> TPM_mean_filtered
+
+# Plotting ####
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:9) {
+  read.csv(paste0(sourcePath, fileList_LAD$file[n], "-genes.bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM_mean,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  subset(t, select = fileList_LAD$sample[n]) -> t
+  na.omit(t) -> t
+  #log10(rowMeans(t[, 1:4]) + 0.5) -> t
+  #which(t > 0) -> keep
+  t[, ] -> t
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList_LAD$Cell_type[n], l), rep(fileList_LAD$Regions[n], l), rep(fileList_LAD$name[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList_LAD$name[n], fileList_LAD$Cell_type[n], fileList_LAD$file[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+c("TPM", "Cell_type", "Regions", "Name") -> colnames(df)
+df -> df_LAD_region
+
+c("Name", "Cell_type", "Regions", "Numbers") -> colnames(gene_number)
+gene_number -> gene_number_LAD_region
+
+######## plotting ############
+# gene expression
+df_LAD_region$Cell_type <- factor(df_LAD_region$Cell_type, levels = c("RG", "IPC", "EN"))
+
+df_LAD_region$Regions <- factor(df_LAD_region$Regions, levels = c("LAD-loss", "LAD-gain", "LAD-same"))
+
+df_LAD_region$Name <- factor(df_LAD_region$Name, levels = fileList_LAD$name)
+
+df_LAD_region$TPM <- as.numeric(df_LAD_region$TPM)
+
+my_comparisons <- list(
+  c("RG_LAD-loss", "IPC_LAD-loss"),
+  c("RG_LAD-loss", "EN_LAD-loss"),
+  c("IPC_LAD-loss", "EN_LAD-loss"),
+  c("RG_LAD-gain", "IPC_LAD-gain"),
+  c("RG_LAD-gain", "EN_LAD-gain"),
+  c("IPC_LAD-gain", "EN_LAD-gain"),
+  c("RG_LAD-same", "IPC_LAD-same"),
+  c("RG_LAD-same", "EN_LAD-same"),
+  c("IPC_LAD-same", "EN_LAD-same"))
+
+
+# Violin plot ####
+# original
+ggplot(df_LAD_region, aes(x = Name, y = TPM, fill = Cell_type)) +
+  geom_violin(alpha = 0.3) +
+  #geom_sina(aes(col = Cell_type),
+  #          method = 'dense',
+  #          size =0.0001) +
+  stat_summary(fun = "mean",
+               geom = "crossbar",
+               width = 0.3,
+               position = position_dodge(width = 0.9),
+               colour = "black") +
+#  geom_dotplot(binaxis='y',
+#               stackdir='center',
+#               binwidth = 1/10) +
+  labs(y = "TPM") +
+  scale_y_continuous(breaks = seq(0, 300, by = 20)) +
+  expand_limits(y = 10) +
+  theme_classic() + 
+  theme(axis.text.x= element_text(size = 15, angle = 45, vjust = 1, hjust = 1),
+        plot.margin = margin(t = 30,  # Top margin
+                             r = 60,  # Right margin
+                             b = 10,  # Bottom margin
+                             l = 50)) + # Left margin))
+  
+  geom_signif(data=df_LAD_region,
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = rep(c(120, 140, 160), 3),
+              test = wilcox.test)
+
+ggsave(paste0(outPath, filename_LAD, "_gene_exp_newlist_violinMean_nodot.pdf"),
+       width = 50, height = 50, units = "cm")
+
+
+# With exact p value
+pairwise.wilcox.test(df_LAD_region$TPM, df_LAD_region$Name, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_LAD_region, aes(x = Name, y = TPM, fill = Cell_type)) +
+  geom_violin(alpha = 0.3) +
+  #geom_sina(aes(col = Cell_type),
+  #          method = 'dense',
+  #          size =0.0001) +
+  stat_summary(fun = "mean",
+               geom = "crossbar",
+               width = 0.3,
+               position = position_dodge(width = 0.9),
+               colour = "black") +
+#  geom_dotplot(binaxis='y',
+#               stackdir='center',
+#               binwidth = 1/10) +
+  labs(y = "TPM") +
+  scale_y_continuous(breaks = seq(0, 300, by = 20)) +
+  expand_limits(y = 10) +
+  theme_classic() + 
+  theme(axis.text.x= element_text(size = 15, angle = 45, vjust = 1, hjust = 1),
+        plot.margin = margin(t = 30,  # Top margin
+                             r = 60,  # Right margin
+                             b = 10,  # Bottom margin
+                             l = 50)) + # Left margin))
+  
+  geom_signif(data=df_LAD_region,
+              comparisons = my_comparisons,
+              y_position = rep(c(120, 140, 160), 3),
+              annotations = p_values,
+              textsize = 6)
+
+ggsave(paste0(outPath, filename_LAD, "_gene_exp_newlist_violinMean_pval.pdf"),
+       width = 50, height = 50, units = "cm")
+
+ ### Gene number ####
+gene_number_LAD_region$Cell_type <- factor(gene_number_LAD_region$Cell_type, levels =c("RG",
+                                                                                    "IPC",
+                                                                                    "EN"))
+gene_number_LAD_region$Regions <- factor(gene_number_LAD_region$Regions, levels = c("LADloss",
+                                                                                    "LADgain",
+                                                                                    "LADsame"))
+
+gene_number_LAD_region$Numbers <- as.numeric(gene_number_LAD_region$Numbers)
+
+ggplot(gene_number_LAD_region,
+       aes(x=Regions,
+           y=Numbers,
+           fill = Cell_type)) +
+  geom_bar(stat = "identity", position=position_dodge(), linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=Numbers), vjust=-0.5, color="black",
+            position = position_dodge(0.9), size=2)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename_LAD, "_gene_number_newlist.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+# iN-NPC RNAseq data processing
+
+```{Bash Data trimming and alignment}
+
+dir=240108_sajad_RNAseq
+#mkdir /nfs/serena/raw_files/${dir}
+#mkdir /nfs/serena/fastqc/${dir}
+mkdir /nfs/serena/trimmed/${dir}_m50
+mkdir /nfs/serena/trimmed/${dir}_m50/logfiles
+mkdir /nfs/serena/bamfiles/${dir}
+mkdir /nfs/serena/bigwig/${dir}
+mkdir /nfs/serena/featureCounts/${dir}
+mkdir /nfs/serena/rsem/${dir}
+
+####### Raw file information #########
+dir=/media/data7/gocart_data/cjzhang/GOCART/raw/240108_GW16_GW17/usftp21.novogene.com/01.RawData/
+(RNA) ser3948@rna:~$ ls /media/data7/gocart_data/cjzhang/GOCART/raw/240108_GW16_GW17/usftp21.novogene.com/01.RawData/
+DMSONPCRNAR1_CTAGCT/ G16RGSON_CGATGT/     G17IPCSONR2_GATCAG/
+DMSONPCRNAR2_CTATAC/ G16RGSRRM2_TTAGGC/   G17RGIgGR2_CAGATC/
+EPZ1NPCRNAR1_GTGATC/ G17ENIgGR2_ATTCCT/   G17RGK27m3R2_ACAGTG/
+EPZ1NPCRNAR2_GACGAC/ G17ENIgGRP_GTGAAA/   G17RGK4m3R2_GCCAAT/
+EPZ2NPCRNAR1_TACAGC/ G17ENK27m3R2_GAGTGG/ G17RGLMNBR2_ATCACG/
+EPZ2NPCRNAR2_TATAAT/ G17ENK27m3RP_CCGTCC/ G17RGNCLR2_TGACCA/
+G16ENIgG_CCGTCC/     G17ENK4m3R2_ACTGAT/  G17RGSONR2_CGATGT/
+G16ENK27m3_AGTTCC/   G17ENK4m3RP_GTCCGC/  G17RGSRRM2_TTAGGC/
+G16ENK4m3_ATGTCA/    G17ENLMNBR2_GTCCGC/  Undetermined/
+G16ENLMNB_GATCAG/    G17ENLMNBRP_GGCTAC/  UTNPCRNAR1_CACCGG/
+G16ENNCL_CTTGTA/     G17ENNCLR2_GTTTCG/   UTNPCRNAR2_CGGAAT/
+G16ENNPM_AGTCAA/     G17ENNCLRP_AGTTCC/   WTCiN1WRNAR1_CTAGCT/
+G16ENSON_TAGCTT/     G17ENNPM_CGTACG/     WTCiN1WRNAR2_CTATAC/
+G16ENSRRM2_GGCTAC/   G17ENNPMRP_ATGTCA/   WTCiN2WRNAR1_GTGATC/
+G16RGIgG_ACTTGA/     G17ENSONR2_GTGAAA/   WTCiN2WRNAR2_GACGAC/
+G16RGK27m3_GCCAAT/   G17ENSONRP_CTTGTA/   WTCiN4WRNAR1_TACAGC/
+G16RGK4m3_CAGATC/    G17ENSRRM2_GTGGCC/   WTCiN4WRNAR2_TATAAT/
+G16RGLMNB_ATCACG/    G17ENSRRM2RP_AGTCAA/ WTCNPCRNAR1_CACCGG/
+G16RGNCL_TGACCA/     G17IPCIgGR2_TAGCTT/  WTCNPCRNAR2_CGGAAT/
+G16RGNPM_ACAGTG/     G17IPCLMNBR2_ACTTGA/ 
+
+#######################################################################
+
+# Trim
+
+WORKINGDIR=/media/data7/gocart_data/cjzhang/GOCART/raw/240108_GW16_GW17/usftp21.novogene.com/01.RawData/
+
+for i in $(find $WORKINGDIR -type f | grep "WTCiN1W" | grep "fq.gz" | rev | cut -c 9-| rev | sort | uniq)
+do
+cutadapt --minimum-length 50 --nextseq-trim=20 --cores=10 -a AGATCGGAAGAGCACACGTCTGAACTCCAGTCA -A AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT -o /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_1.fastq.gz -p /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_2.fastq.gz ${i}_1.fq.gz ${i}_2.fq.gz > /nfs/serena/trimmed/${dir}_m50/logfiles/$(basename ${i}).txt
+done
+
+for i in $(find $WORKINGDIR -type f | grep "WTCNPC" | grep "fq.gz" | rev | cut -c 9-| rev | sort | uniq)
+do
+cutadapt --minimum-length 50 --nextseq-trim=20 --cores=10 -a AGATCGGAAGAGCACACGTCTGAACTCCAGTCA -A AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT -o /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_1.fastq.gz -p /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_2.fastq.gz ${i}_1.fq.gz ${i}_2.fq.gz > /nfs/serena/trimmed/${dir}_m50/logfiles/$(basename ${i}).txt
+done
+
+
+for i in $(find $WORKINGDIR -type f | grep "WTCiN2W" | grep "fq.gz" | rev | cut -c 9-| rev | sort | uniq)
+do
+cutadapt --minimum-length 50 --nextseq-trim=20 --cores=10 -a AGATCGGAAGAGCACACGTCTGAACTCCAGTCA -A AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT -o /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_1.fastq.gz -p /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_2.fastq.gz ${i}_1.fq.gz ${i}_2.fq.gz > /nfs/serena/trimmed/${dir}_m50/logfiles/$(basename ${i}).txt
+done
+
+for i in $(find $WORKINGDIR -type f | grep "WTCiN4W" | grep "fq.gz" | rev | cut -c 9-| rev | sort | uniq)
+do
+cutadapt --minimum-length 50 --nextseq-trim=20 --cores=10 -a AGATCGGAAGAGCACACGTCTGAACTCCAGTCA -A AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT -o /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_1.fastq.gz -p /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_2.fastq.gz ${i}_1.fq.gz ${i}_2.fq.gz > /nfs/serena/trimmed/${dir}_m50/logfiles/$(basename ${i}).txt
+done
+
+
+
+# Alignment
+WORKINGDIR=/nfs/serena/trimmed/${dir}_m50
+
+for i in $(find $WORKINGDIR -type f | grep "fastq" | grep "WTCiN" | grep -v "1w" | rev | cut -c 12-| rev | sort | uniq)
+do
+STAR --runMode alignReads \
+--genomeDir /nfs/serena/reference/RNAseq_index_hg38 \
+--runThreadN 20 \
+--readFilesIn /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_1.fastq.gz /nfs/serena/trimmed/${dir}_m50/$(basename ${i})_2.fastq.gz \
+--outFileNamePrefix /nfs/serena/bamfiles/${dir}/$(basename ${i} | rev | cut -c 31-| rev) \
+--outSAMtype BAM SortedByCoordinate \
+--outSAMunmapped Within \
+--outSAMattributes Standard \
+--readFilesCommand gunzip -c \
+--quantMode TranscriptomeSAM
+done
+
+
+# bamCoverage
+
+WORKINGDIR=/nfs/serena/bamfiles/${dir}
+
+for i in $(find $WORKINGDIR -type f | grep "sortedByCoord.out.bam$")
+
+do
+
+samtools index ${i}
+bamCoverage -p 10 --filterRNAstrand forward -b ${i} -o /nfs/serena/bigwig/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_foward_coverage.bw
+
+bamCoverage -p 10 --filterRNAstrand reverse -b ${i} -o /nfs/serena/bigwig/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_reverse_coverage.bw
+
+done
+
+
+# featureCounts
+
+WORKINGDIR=/nfs/serena/bamfiles/${dir}
+
+for i in $(find $WORKINGDIR -type f | grep "sortedByCoord.out.bam$" | grep -v "NPC" | grep -v "iN1W")
+
+do
+featureCounts -T 4 -s 2 -p --countReadPairs \
+  -a /nfs/serena/reference/gencode.v47.primary_assembly.annotation.gtf \
+  -o /nfs/serena/featureCounts/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_featurecounts.txt \
+${i}
+
+cut -f1,7,8,9,10,11,12 /nfs/serena/featureCounts/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_featurecounts.txt > /nfs/serena/featureCounts/${dir}/$(basename ${i} | rev | cut -c 23- | rev)_featurecounts_countsonly.txt
+
+done
+
+
+
+
+scp /Volumes/Macintosh\ HD/Users/serenalu/UCSF\ BMS/Rotations/Lim\ lab/Bioinformatics/GO-CaT\ rotation\ R/${dir}/*.xlsx ser3948@rna.ucsf.edu:/media/data7/gocart_data/serena/RNAseq_analysis/${dir}
+
+
+
+#RSEM
+# Switch to gocart env
+dir=240108_sajad_RNAseq
+
+WORKINGDIR=/nfs/serena/bamfiles/${dir}
+#outpref=/nfs/serena/rsem/test;
+
+#resmidx=/nfs/serena/reference/RNAseq_index_hg38_rsem
+
+for bam in $(find $WORKINGDIR | grep "Aligned.toTranscriptome.out.bam" | grep -v "Undeterm")
+
+do
+
+rsem-calculate-expression --bam \
+--no-bam-output \
+--sort-bam-by-coordinate \
+-p 30 \
+--strandedness reverse \
+--paired-end \
+${bam} \
+/nfs/serena/reference/RNAseq_index_hg38_rsem \
+/nfs/serena/rsem/$(basename ${bam} | rev | cut -c 25- | rev)
+
+done
+
+```
+
+```{r Process RSEM output}
+
+############## TPM file using rsem output ###############################
+# sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/featureCounts/250303_sajad_RNAseq/")
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/rsem/240108_sajad_RNAseq/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/240108_sajad/")
+
+dir.create(sourcePath, showWarnings = FALSE)
+dir.create(outPath, showWarnings = FALSE)
+
+library(pheatmap)
+library(RColorBrewer)
+
+read.csv(paste0(sourcePath, "SampleList.csv")) -> sampleList
+as.vector(sampleList$Sample.name.for.demultiplexing) -> sample
+
+
+n=sample[1]
+read.table(paste0(sourcePath, n, "Aligned.genes.results"),
+           header = T) -> t
+
+for (n in sample) {
+  read.table(paste0(sourcePath, n, "Aligned.genes.results"),
+             header = T) -> s
+  s[, c(1,6)] -> s
+  c("gene_id", paste0(n, "_TPM")) -> colnames(s)
+  merge(t, s, by =  "gene_id") -> t
+  
+}
+
+
+t[, -c(2:7)] -> t
+paste0(sampleList$Sample.label, "_TPM") -> colnames(t)[-1]
+write.csv(t, file = paste0(outPath, "TPM.csv"))
+
+```
+
+```{r Annotate readcount and TPM file}
+
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/240108_sajad/")
+#annotate file "readcount"
+#install.packages("BiocManager")
+install.packages("promises")
+library(BiocManager)
+library(devtools)
+
+#BiocManager::install("biomaRt")
+
+#If not working, try downgrade dbplyr
+#install.packages("devtools")
+devtools::install_version("dbplyr", version = "2.3.4")
+
+
+library(dbplyr)
+library(biomaRt)
+
+# Read count file - featureCount
+read.csv(paste0(outPath, "ReadCount.csv"), header = T) -> readCount
+readCount[, -1] -> readCount
+readCount$Geneid -> ID
+
+
+# Build ID conversion file
+Sys.setenv("http_proxy" = "http://my.proxy.org:9999")
+
+ensembl <- useMart("ensembl")
+ensembl <- useDataset("hsapiens_gene_ensembl", mart = ensembl)
+
+listAttributes(ensembl)
+
+ID_convert <- getBM(filters = "ensembl_gene_id_version",
+                    attributes = c("ensembl_gene_id_version", "hgnc_symbol", "description", "ensembl_gene_id"),
+                    values = ID,
+                    mart = ensembl,
+                    uniqueRows = T)
+
+which(ID_convert$hgnc_symbol == "TNFRSF18")
+which(ID_convert$ensembl_gene_id_version == "ENSG00000186891.14")
+
+write.csv(ID_convert, file = paste0(outPath, "ID_convert.csv"))
+
+
+# TPM file
+
+read.csv(paste0(outPath, "TPM.csv"), header = T) -> TPM
+TPM[, -1] -> TPM
+TPM$gene_id -> ID
+
+merge(TPM, ID_convert,
+      by.x = "gene_id",
+      by.y = "ensembl_gene_id_version",
+      all.x = TRUE,
+      sort = FALSE) -> TPM_anno
+
+write.csv(TPM_anno, file = paste0(outPath, "TPM_annotation.csv"))
+
+```
+
+```{r Process feature count output}
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/Source/featureCounts/240108_sajad_RNAseq/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/240108_sajad/")
+
+dir.create(sourcePath, showWarnings = FALSE)
+dir.create(outPath, showWarnings = FALSE)
+
+library(ggplot2)
+library(pheatmap)
+library(RColorBrewer)
+
+data.frame(row.names = c("WTCiN1W_R1",
+                         "WTCiN1W_R2",
+                         "WTCiN2W_R1",
+                         "WTCiN2W_R2",
+                         "WTCiN4W_R1",
+                         "WTCiN4W_R2",
+                         "WTCNPC_R1",
+                         "WTCNPC_R2"),
+           Sample = c("WTCiN1WRNAR1_CTAGCT",
+                      "WTCiN1WRNAR2_CTATAC",
+                      "WTCiN2WRNAR1_GTGATC",
+                      "WTCiN2WRNAR2_GACGAC",
+                      "WTCiN4WRNAR1_TACAGC",
+                      "WTCiN4WRNAR2_TATAAT",
+                      "WTCNPCRNAR1_CACCGG",
+                      "WTCNPCRNAR2_CGGAAT"),
+           Group = c("iN",
+                     "iN",
+                     "iN",
+                     "iN",
+                     "iN",
+                     "iN",
+                     "NPC",
+                     "NPC")) -> sampleList
+
+as.vector(sampleList$Sample) -> sample
+
+
+n=sample[1]
+read.table(paste0(sourcePath, n, "Aligned_featurecounts_countsonly.txt"),
+           header = T) -> t
+
+for (n in sample) {
+  read.table(paste0(sourcePath, n, "Aligned_featurecounts_countsonly.txt"),
+             header = T) -> s
+  c("Geneid", n) -> colnames(s)
+  merge(t, s, by = "Geneid") -> t
+  
+}
+
+t[, -2] -> t
+rownames(sampleList) -> colnames(t)[2:9]
+
+write.csv(t, file = paste0(outPath, "ReadCount.csv"))
+
+##########################################################################################
+#annotate file "readcount"
+install.packages("BiocManager")
+library(BiocManager)
+
+BiocManager::install("biomaRt")
+
+install.packages("devtools")
+devtools::install_version("dbplyr", version = "2.3.4")
+
+library(biomaRt)
+
+
+Sys.setenv("http_proxy" = "http://my.proxy.org:9999")
+
+read.csv(paste0(outPath, "ReadCount.csv"), header = T) -> readCount
+readCount[, -1] -> readCount
+readCount$Geneid -> ID
+
+
+ensembl <- useMart("ensembl")
+ensembl <- useDataset("hsapiens_gene_ensembl", mart = ensembl)
+
+listAttributes(ensembl)
+
+ID_convert <- getBM(filters = "ensembl_gene_id_version",
+                    attributes= c("ensembl_gene_id_version", "hgnc_symbol", "description"),
+                    values = ID,
+                    mart = ensembl,
+                    uniqueRows = T)
+
+which(ID_convert$hgnc_symbol == "TNFRSF18")
+which(ID_convert$ensembl_gene_id_version == "ENSG00000186891.14")
+
+merge(readCount, ID_convert,
+      by.x = "Geneid",
+      by.y = "ensembl_gene_id_version",
+      all.x = TRUE,
+      sort = FALSE) -> readCount_anno
+
+write.csv(readCount_anno, file = paste0(outPath, "ReadCount_annotation.csv"))
+
+
+###############################
+#DEseq2
+library("DESeq2")
+
+head(readCount)
+head(sampleList)
+
+as.factor(sampleList$Group) -> sampleList$Group
+
+readCount$Geneid -> rownames(readCount)
+readCount[, -1] -> readCount
+
+
+all(rownames(sampleList) == colnames(readCount))
+
+####### DEseq2 normalization #############
+dds <- DESeqDataSetFromMatrix(countData = readCount,
+                              colData = sampleList,
+                              design = ~ Group)
+dds$Group <- relevel(dds$Group, ref = "NPC")
+counts(dds)
+
+dds <- estimateSizeFactors(dds)
+sizeFactors(dds)
+nor_counts <- counts(dds, normalized=TRUE)
+colnames(nor_counts) <- paste0(colnames(nor_counts), "_normalized")
+
+merge(readCount_anno, nor_counts,
+      by.y = 'row.names', by.x = "Geneid",
+      all.y = T) -> nor_counts_anno
+
+write.csv(nor_counts_anno, file = paste0(outPath, "ReadCount_DEseq2normalized_annotation.csv"))
+
+
+plot <- data.frame(
+  name = colnames(subset(nor_counts_anno, hgnc_symbol == "LMNB1", select = c(WTCiN1W_R1:WTCNPC_R2))),
+  readcount = as.numeric(subset(nor_counts_anno, hgnc_symbol == "LMNB1", select = c(WTCiN1W_R1:WTCNPC_R2))),
+  readcount_normalized = as.numeric(subset(nor_counts_anno, hgnc_symbol == "LMNB1", select = c(WTCiN1W_R1_normalized:WTCNPC_R2_normalized)))
+)
+
+plot$name <- factor(plot$name, level = c("WTCNPC_R1",
+                                           "WTCNPC_R2",
+                                           "WTCiN1W_R1",
+                                           "WTCiN1W_R2",
+                                           "WTCiN2W_R1",
+                                           "WTCiN2W_R2",
+                                           "WTCiN4W_R1",
+                                           "WTCiN4W_R2"))
+ggplot(plot, aes(x=name, y=readcount)) + 
+  geom_bar(stat = "identity") +
+  theme_classic() +
+  geom_text(aes(label=readcount), vjust=-0.5, color="black", size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm"))
+
+ggsave(paste0(outPath, "LMNB1_exp_readcount.pdf"),
+       width = 20, height = 15, units = "cm")
+
+ggplot(plot, aes(x=name, y=readcount_normalized)) + 
+  geom_bar(stat = "identity") +
+  theme_classic() +
+  geom_text(aes(label=round(readcount_normalized, digits = 2)), vjust=-0.5, color="black", size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm"))
+
+ggsave(paste0(outPath, "LMNB1_exp_readcount_normalized.pdf"),
+       width = 20, height = 15, units = "cm")
+
+
+
+```
+
+```{r Generate readcount + TPM table CSV files for uploading as "processed" file}
+
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/240108_sajad/")
+
+read.csv(paste0(outPath, "ReadCount.csv"), header = T) -> readCount
+read.csv(paste0(outPath, "TPM.csv"), header = T) -> TPM
+
+merge(readCount, TPM,
+      by.x = "Geneid",
+      by.y = "gene_id") -> all
+
+all[, c(1, 3, 4, 9, 10, 12, 13, 18, 19)] -> all
+
+write.csv(all, file = paste0(outPath, "NPC_iN_RNAseq_exp_table.csv"))
+
+```
+
+# iN-NPC gene expression plot
+
+## Generate new gene list using updated peak calls
+```{Bash Generate bivalent and monovalent gene list}
+
+#awk 'BEGIN { OFS="\t" } $7==1 {print $1,$2-1000, $2+1000, $4, $5, $6}' /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed > /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp_pos.bed
+
+#awk 'BEGIN { OFS="\t" } $7==-1 {print $1,$3-1000, $3+1000, $4, $5, $6}' /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed > /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp_neg.bed
+
+#cat /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp_pos.bed /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp_neg.bed > /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed
+
+sort -k1,1 -k2,2n /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/macs2/NPC_H3K4me3_peaks.broadPeak > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/macs2/NPC_H3K4me3_peaks.sorted.broadPeak
+
+#!!! Just use the gene list from TSS file. Simply overlap back to genes files will cause some falsely clasified genes - etc. long genes that overlap with more than one TSS regions.
+
+# K4 genes and K27 genes
+for sample in NPC iN-1wk iN-4wk
+do
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/macs2/${sample}_H3K4me3_peaks.bed > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K4me3_peaks_TSS.bed
+
+
+bedtools intersect -wa -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/macs2/${sample}_H3K27me3_peaks.bed > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K27me3_peaks_TSS.bed
+
+
+
+done
+
+
+# Bivalent and monovalent TSS
+for sample in NPC iN-1wk iN-4wk
+do
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K4me3_peaks_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K27me3_peaks_TSS.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_biv_TSS.bed
+
+
+
+bedtools subtract -wa -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K4me3_peaks_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_biv_TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_K4mono_TSS.bed
+
+
+
+bedtools subtract -wa -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K27me3_peaks_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_biv_TSS.bed > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_K27mono_TSS.bed
+
+
+
+done
+
+
+# Generate neither list
+
+for sample in NPC iN-1wk iN-4wk
+do
+bedtools intersect -v -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/macs2/${sample}_H3K4me3_peaks.bed > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K4me3_peaks_exclude_TSS.bed
+
+bedtools intersect -v -a /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-TSS1000bp.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/macs2/${sample}_H3K27me3_peaks.bed > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K27me3_peaks_exclude_TSS.bed
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K4me3_peaks_exclude_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_H3K27me3_peaks_exclude_TSS.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample}_neither_TSS.bed
+
+
+done
+
+# Bivalent to monovalent TSS
+sample1=NPC
+sample2=iN-1wk
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample2}_K4mono_TSS.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_TSS.bed
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample2}_K27mono_TSS.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok27_TSS.bed
+
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample2}_biv_TSS.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_TSS.bed
+
+
+
+
+
+sample1=NPC
+sample2=iN-4wk
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample2}_K4mono_TSS.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_TSS.bed
+
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample2}_K27mono_TSS.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok27_TSS.bed
+
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample2}_biv_TSS.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_TSS.bed
+
+
+
+# Intersect TSS with LAD loss/gain/same regions
+sample1=NPC
+sample2=iN-1wk
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_LADloss.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_1wk_LADloss_TSS.bed
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_LADgain.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_1wk_LADgain_TSS.bed
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_LADsame.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_1wk_LADsame_TSS.bed
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_interLADsame.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtok4_1wk_interLADsame_TSS.bed
+
+
+
+
+sample1=NPC
+sample2=iN-4wk
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_LADloss.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_1wk_LADloss_TSS.bed
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_LADgain.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_1wk_LADgain_TSS.bed
+
+
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_LADsame.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_1wk_LADsame_TSS.bed
+
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_interLADsame.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}to${sample2}_bivtobiv_1wk_interLADsame_TSS.bed
+
+
+
+
+# Intersect NPC Biv/K4/K27/Neither TSS with LAD/interLAD regions
+sample1=NPC
+
+for mark in biv K4mono K27mono neither
+do
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_${mark}_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/231019_NPC.LAD.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_${mark}_LAD_TSS.bed
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_${mark}_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/231019_NPC.interLAD.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_${mark}_interLAD_TSS.bed
+
+
+done
+
+
+# Generate gene list that stay bivalent in 1wk but resolve to K4 at 4wk
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/NPCtoiN-1wk_bivtobiv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/NPCtoiN-4wk_bivtok4_TSS.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/NPCtoiN-1wk-4wk_bivtobivtok4_TSS.bed
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/NPCtoiN-1wk-4wk_bivtobivtok4_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_LADsame.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/NPCtoiN-1wk-4wk_bivtobivtok4_1wk_LADsame_TSS.bed
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/NPCtoiN-1wk-4wk_bivtobivtok4_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_LADloss.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/NPCtoiN-1wk-4wk_bivtobivtok4_1wk_LADloss_TSS.bed
+
+
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/NPCtoiN-1wk-4wk_bivtobivtok4_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_LADgain.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/NPCtoiN-1wk-4wk_bivtobivtok4_1wk_LADgain_TSS.bed
+
+
+
+# Intersect NPC bivalent genes with LAD-loss/gain/same regions
+sample1=NPC
+
+for change in LADloss LADsame LADgain interLADsame
+do
+bedtools intersect -a /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_TSS.bed -b /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/domain/1wk_${change}.bed -u > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_1wk_${change}_TSS.bed
+
+done
+
+
+for change in LADloss LADsame LADgain interLADsame
+do
+awk 'FNR==NR {a[$6]; next} ($6 in a)' /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_1wk_${change}_TSS.bed /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_1wk_${change}_genes.bed
+done
+
+awk 'FNR==NR {a[$6]; next} ($6 in a)' /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_TSS.bed /nfs/serena/bed/labshared/Biv_genes_es/GRCh38-protein-coding-genes.bed > /nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN/${sample1}_biv_genes.bed
+
+```
+
+## Figure plotting
+```{r load libraries}
+
+library(ggforce)
+library(ggplot2)
+library(ggsignif)
+
+```
+
+```{r build file list}
+
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_iN_new/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/240108_sajad/")
+
+
+############ Build file list ###############
+fileList_NPC <- data.frame(
+  file = c("NPC_biv_TSS",
+           "NPC_biv_interLAD_TSS",
+           "NPC_biv_LAD_TSS",
+           "NPC_K4mono_TSS",
+           "NPC_K4mono_interLAD_TSS",
+           "NPC_K4mono_LAD_TSS",
+           "NPC_K27mono_TSS",
+           "NPC_K27mono_interLAD_TSS",
+           "NPC_K27mono_LAD_TSS",
+           "NPC_neither_TSS",
+           "NPC_neither_interLAD_TSS",
+           "NPC_neither_LAD_TSS"),
+  name = c("WG",
+           "non-LAD",
+           "LAD",
+           "WG",
+           "non-LAD",
+           "LAD",
+           "WG",
+           "non-LAD",
+           "LAD",
+           "WG",
+           "non-LAD",
+           "LAD"),
+  hist = c(rep("Bivalent", 3),
+           rep("H3K4me3", 3),
+           rep("H3K27me3", 3),
+           rep("Neither", 3)))
+
+filename_NPC = "iN_dev_NPC_log10(TPM+pseudo)_newlist"
+
+
+#BivtoK4, NPC-1wk
+fileList_1wk <- data.frame(
+  file = c("NPCtoiN-1wk_bivtoK4_TSS",
+           "NPCtoiN-1wk_bivtok4_1wk_LADsame_TSS",
+           "NPCtoiN-1wk_bivtok4_1wk_LADgain_TSS",
+           "NPCtoiN-1wk_bivtok4_1wk_LADloss_TSS"),
+  name = c("WG",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-loss"),
+  hist = c(rep("Bivalent-to-K4mono", 4)))
+
+filename_1wk = "iN_dev_NPCto1wk_BivtoK4mono_foldchange_newlist2"
+
+#BivtoK4, NPC-4wk
+fileList_1wk <- data.frame(
+  file = c("NPCtoiN-4wk_bivtoK4_TSS",
+           "NPCtoiN-4wk_bivtok4_1wk_LADsame_TSS",
+           "NPCtoiN-4wk_bivtok4_1wk_LADgain_TSS",
+           "NPCtoiN-4wk_bivtok4_1wk_LADloss_TSS"),
+  name = c("WG",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-loss"),
+  hist = c(rep("Bivalent-to-K4mono", 4)))
+
+filename_1wk = "iN_dev_NPCto4wk_BivtoK4mono_foldchange_newlist2"
+
+#BivtoBiv, NPC-1wk
+fileList_1wk <- data.frame(
+  file = c("NPCtoiN-1wk_bivtobiv_TSS",
+           "NPCtoiN-1wk_bivtobiv_1wk_LADsame_TSS",
+           "NPCtoiN-1wk_bivtobiv_1wk_LADgain_TSS",
+           "NPCtoiN-1wk_bivtobiv_1wk_LADloss_TSS"),
+  name = c("WG",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-loss"),
+  hist = c(rep("Bivalent-to-Bivalent", 4)))
+
+filename_1wk = "iN_dev_NPCto1wk_BivtoBiv_foldchange_newlist2"
+
+#BivtoBiv, NPC-4wk
+fileList_1wk <- data.frame(
+  file = c("NPCtoiN-4wk_bivtobiv_TSS",
+           "NPCtoiN-4wk_bivtobiv_1wk_LADsame_TSS",
+           "NPCtoiN-4wk_bivtobiv_1wk_LADgain_TSS",
+           "NPCtoiN-4wk_bivtobiv_1wk_LADloss_TSS"),
+  name = c("WG",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-loss"),
+  hist = c(rep("Bivalent-to-Bivalent", 4)))
+
+filename_1wk = "iN_dev_NPCto4wk_BivtoBiv_foldchange_newlist2"
+
+
+
+```
+
+### Figure 4f
+```{r *FIG* Plot Biv, K4 mono and K27 mono gene expression in NPC}
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_iN_new/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/240108_sajad/")
+
+
+############ Build file list ###############
+fileList_NPC <- data.frame(
+  file = c("NPC_biv_TSS",
+           "NPC_biv_interLAD_TSS",
+           "NPC_biv_LAD_TSS",
+           "NPC_K4mono_TSS",
+           "NPC_K4mono_interLAD_TSS",
+           "NPC_K4mono_LAD_TSS",
+           "NPC_K27mono_TSS",
+           "NPC_K27mono_interLAD_TSS",
+           "NPC_K27mono_LAD_TSS",
+           "NPC_neither_TSS",
+           "NPC_neither_interLAD_TSS",
+           "NPC_neither_LAD_TSS"),
+  name = c("WG",
+           "non-LAD",
+           "LAD",
+           "WG",
+           "non-LAD",
+           "LAD",
+           "WG",
+           "non-LAD",
+           "LAD",
+           "WG",
+           "non-LAD",
+           "LAD"),
+  hist = c(rep("Bivalent", 3),
+           rep("H3K4me3", 3),
+           rep("H3K27me3", 3),
+           rep("Neither", 3)))
+
+filename_NPC = "iN_dev_NPC_log10(TPM+pseudo)_newlist"
+
+
+######### Plot Biv, K4 mono and K27 mono gene expression in NPC ###########
+
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, -c(1, 11, 12)] -> TPM
+
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+fun_mean <- function(x){
+  return(data.frame(y=median(x),label=round(median(x,na.rm=T), digits = 2)))}
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:12) {
+  read.csv(paste0(sourcePath, fileList_NPC$file[n], ".bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  t[, 14:15] -> t
+  na.omit(t) -> t
+  #rowMeans(t) > 0 -> keep
+  #t[keep, ] -> t
+  log10(rowMeans(t[, 1:2]) + 0.5) -> t
+  t[!detect_outlier(t)] -> t
+  length(t) -> l
+  cbind(t, rep(fileList_NPC$name[n], l), rep(fileList_NPC$hist[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList_NPC$name[n], fileList_NPC$hist[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+c("log10(TPM+peudo)", "Group", "Hist") -> colnames(df)
+df -> df_NPC
+
+c("Group", "Hist", "Gene Numbers") -> colnames(gene_number)
+gene_number -> gene_number_NPC
+
+paste0(df_NPC$Group, "_", df_NPC$Hist) -> name
+
+cbind(df_NPC, name) -> df_NPC
+
+df_NPC$Group <- factor(df_NPC$Group, levels = c("WG", "non-LAD", "LAD"))
+
+df_NPC$Hist <- factor(df_NPC$Hist, levels = c("Bivalent", "H3K4me3", "H3K27me3", "Neither"))
+
+
+df_NPC$name <- factor(df_NPC$name, levels = paste0(fileList_NPC$name, "_", fileList_NPC$hist))
+
+df_NPC$`log10(TPM+peudo)` <- as.numeric(df_NPC$`log10(TPM+peudo)`)
+
+my_comparisons <- list(c("WG_Bivalent", "non-LAD_Bivalent"),
+                       c("WG_Bivalent", "LAD_Bivalent"),
+                       c("non-LAD_Bivalent", "LAD_Bivalent"),
+                       c("WG_H3K4me3", "non-LAD_H3K4me3"),
+                       c("WG_H3K4me3", "LAD_H3K4me3"),
+                       c("non-LAD_H3K4me3", "LAD_H3K4me3"),
+                       c("WG_H3K27me3", "non-LAD_H3K27me3"),
+                       c("WG_H3K27me3", "LAD_H3K27me3"),
+                       c("non-LAD_H3K27me3", "LAD_H3K27me3"),
+                       c("WG_Neither", "non-LAD_Neither"),
+                       c("WG_Neither", "LAD_Neither"),
+                       c("non-LAD_Neither", "LAD_Neither"))
+
+# Original
+ggplot(df_NPC, aes(x=name, y=`log10(TPM+peudo)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb",
+                             "#edb356")) +
+  geom_signif(data=df_NPC,
+              stat = "signif",
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = rep(c(2.5, 2.8, 3.2), 4),
+              test = wilcox.test)
+  #stat_summary(fun.data = fun_mean, geom="text", vjust=-3, size = 2)
+  #facet_wrap(~ Hist, scales = "free_x")
+
+ggsave(paste0(outPath, filename_NPC, "_gene_exp_with_median.pdf"),
+       width = 20, height = 15, units = "cm")
+
+# With p value
+pairwise.wilcox.test(df_NPC$`log10(TPM+peudo)`, df_NPC$name, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_NPC, aes(x=name, y=`log10(TPM+peudo)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#c3c1c7",
+                             "#4a7dbb",
+                             "#edb356")) +
+  geom_signif(data=df_NPC,
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = rep(c(2.5, 2.8, 3.2), 4),
+              annotations = p_values)
+  #stat_summary(fun.data = fun_mean, geom="text", vjust=-3, size = 2)
+  #facet_wrap(~ Hist, scales = "free_x")
+
+ggsave(paste0(outPath, filename_NPC, "_gene_exp_pval.pdf"),
+       width = 20, height = 15, units = "cm")
+
+
+# Examine narmality
+hist(subset(df_NPC, Hist == 'Bivalent', select = 'log10(TPM+peudo)'))
+hist(subset(df_NPC, Hist == 'H3K4me3', select = 'log10(TPM+peudo)'))
+hist(subset(df_NPC, Hist == 'H3K27me3', select = 'log10(TPM+peudo)'))
+
+#### Gene numbers #######
+
+gene_number_NPC$Group <- factor(gene_number_NPC$Group, levels = c("WG", "non-LAD", "LAD"))
+gene_number_NPC$Hist <- factor(gene_number_NPC$Hist, levels = c("Bivalent", "H3K4me3", "H3K27me3", "Neither"))
+gene_number_NPC$`Gene Numbers` <- as.numeric(gene_number_NPC$`Gene Numbers`)
+ggplot(gene_number_NPC, aes(x=Hist, y=`Gene Numbers`, fill = Group)) +
+  geom_bar(stat = "identity", position=position_dodge(), linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=`Gene Numbers`), vjust=-0.5, color="black",
+            position = position_dodge(0.9), size=3)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "gray53",
+                             "#4a7dbb",
+                             "#edb356"))
+
+ggsave(paste0(outPath, filename_NPC, "_gene_number.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+### Figure ED9c
+```{r *FIG* Plot Biv -> K4 mono gene expression in NPC -> 1wk}
+
+#BivtoK4, NPC-1wk
+fileList_1wk <- data.frame(
+  file = c("NPCtoiN-1wk_bivtoK4_TSS",
+           "NPCtoiN-1wk_bivtok4_1wk_LADsame_TSS",
+           "NPCtoiN-1wk_bivtok4_1wk_LADgain_TSS",
+           "NPCtoiN-1wk_bivtok4_1wk_LADloss_TSS"),
+  name = c("WG",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-loss"),
+  hist = c(rep("Bivalent-to-K4mono", 4)))
+
+filename_1wk = "iN_dev_NPCto1wk_BivtoK4mono_foldchange_1wkvsNPC_newlist2"
+
+######### Plot Biv -> K4 mono gene expression in RG -> EN ###########
+
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, -c(1, 11, 12)] -> TPM
+
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:4) {
+  read.csv(paste0(sourcePath, fileList_1wk$file[n], ".bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  #which(rowMeans(t[, 10:17]) > 0.5) -> keep
+  rowMeans(t[, 8:9])/rowMeans(t[, 14:15]) -> t
+  na.omit(t) -> t
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList_1wk$name[n], l), rep(fileList_1wk$hist[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList_1wk$name[n], fileList_1wk$hist[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+
+
+
+
+c("Fold change (1wk/NPC)", "Group", "Hist") -> colnames(df)
+df -> df_1wk
+
+c("Group", "Hist", "Gene Numbers") -> colnames(gene_number)
+gene_number -> gene_number_1wk
+
+
+df_1wk$Group <- factor(df_1wk$Group, levels = fileList_1wk$name[1:4])
+
+df_1wk$Hist <- factor(df_1wk$Hist)
+
+df_1wk$`Fold change (1wk/NPC)` <- as.numeric(df_1wk$`Fold change (1wk/NPC)`)
+
+samplename = paste0(df_1wk$Group, "_", df_1wk$Hist)
+cbind(df_1wk, samplename) -> df_1wk
+
+df_1wk$samplename <- factor(df_1wk$samplename)
+
+
+my_comparisons = list(c(fileList_1wk$name[1], fileList_1wk$name[2]),
+                      c(fileList_1wk$name[1], fileList_1wk$name[3]),
+                      c(fileList_1wk$name[1], fileList_1wk$name[4]))
+
+# Original
+
+ggplot(df_1wk, aes(x=Group, y=`Fold change (1wk/NPC)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  ylim(0, 10) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"
+                             )) +
+  geom_signif(data=df_1wk,
+              stat = "signif",
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = c(8, 8.5, 9, 9.5),
+              tip_length = 0.03) +
+  stat_summary(fun.data = fun_median, geom="text", vjust=-1, size = 3)
+  #stat_summary(fun.data = fun_quantile, geom="text", hjust=3, size = 2)
+
+ggsave(paste0(outPath, filename_1wk, "_TPM_gene_exp_label.pdf"),
+       width = 25, height = 20, units = "cm")
+
+
+# With p value
+pairwise.wilcox.test(df_1wk$`Fold change (1wk/NPC)`, df_1wk$Group, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_1wk, aes(x=Group, y=`Fold change (1wk/NPC)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  ylim(0, 10) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"
+                             )) +
+  geom_signif(data=df_1wk,
+              comparisons = my_comparisons,
+              annotations = p_values,
+              y_position = c(8, 8.5, 9, 9.5),
+              tip_length = 0.03) +
+  stat_summary(fun.data = fun_median, geom="text", vjust=-1, size = 3)
+  #stat_summary(fun.data = fun_quantile, geom="text", hjust=3, size = 2)
+
+ggsave(paste0(outPath, filename_1wk, "_TPM_gene_exp_pval.pdf"),
+       width = 25, height = 20, units = "cm")
+
+#### Gene numbers #####
+
+gene_number_1wk$Group <- factor(gene_number_1wk$Group, levels = fileList_1wk$name[1:4])
+gene_number_1wk$`Gene Numbers` <- as.numeric(gene_number_1wk$`Gene Numbers`)
+gene_number_1wk$Hist <- factor(gene_number_1wk$Hist)
+
+ggplot(gene_number_1wk, aes(x=Group, y=`Gene Numbers`, fill = Group)) +
+  geom_bar(stat = "identity", position=position_dodge(), linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=`Gene Numbers`), vjust=-0.5, color="black",
+            position = position_dodge(0.9), size=2)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"
+                             ))
+
+ggsave(paste0(outPath, filename_1wk, "_gene_number.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+### Figure 4g
+```{r *FIG* Plot Biv -> Biv mono gene expression in NPC -> 1wk}
+
+#BivtoBiv, NPC-1wk
+fileList_1wk <- data.frame(
+  file = c("NPCtoiN-1wk_bivtobiv_TSS",
+           "NPCtoiN-1wk_bivtobiv_1wk_LADsame_TSS",
+           "NPCtoiN-1wk_bivtobiv_1wk_LADgain_TSS",
+           "NPCtoiN-1wk_bivtobiv_1wk_LADloss_TSS"),
+  name = c("WG",
+           "LAD-same",
+           "LAD-gain",
+           "LAD-loss"),
+  hist = c(rep("Bivalent-to-Bivalent", 4)))
+
+filename_1wk = "iN_dev_NPCto1wk_BivtoBiv_foldchange-1wkvsNPC_newlist2"
+
+
+######### Plot Biv -> K4 mono gene expression in RG -> EN ###########
+detect_outlier <- function(x) {
+  
+  # calculate first quantile
+  Quantile1 <- quantile(x, probs=.25)
+  
+  # calculate third quantile
+  Quantile3 <- quantile(x, probs=.75)
+  
+  # calculate interquartile range
+  IQR = Quantile3 - Quantile1
+  
+  # return true or false
+  x > Quantile3 + (IQR * 1.5) | x < Quantile1 - (IQR * 1.5)
+}
+
+
+read.csv(paste0(outPath, "TPM_annotation.csv"), header = T) -> TPM
+head(TPM)
+
+TPM[, -c(1, 11, 12)] -> TPM
+
+
+df <- data.frame()
+gene_number <- data.frame()
+
+for (n in 1:4) {
+  read.csv(paste0(sourcePath, fileList_1wk$file[n], ".bed"),
+           sep = "\t",
+           header = F) -> t
+  merge(t, TPM,
+        by.x = "V6",
+        by.y = "ensembl_gene_id",
+        all.x = T) -> t
+  #which(rowMeans(t[, 10:17]) > 0.5) -> keep
+  rowMeans(t[, 8:9])/rowMeans(t[, 14:15]) -> t
+  na.omit(t) -> t
+  t[!detect_outlier(as.numeric(t))] -> t
+  length(t) -> l
+  cbind(t, rep(fileList_1wk$name[n], l), rep(fileList_1wk$hist[n], l)) -> e
+  rbind(e, df) -> df
+  cbind(fileList_1wk$name[n], fileList_1wk$hist[n], l) -> s
+  rbind(s, gene_number) -> gene_number
+}
+
+
+
+c("Fold change (1wk/NPC)", "Group", "Hist") -> colnames(df)
+df -> df_1wk
+
+c("Group", "Hist", "Gene Numbers") -> colnames(gene_number)
+gene_number -> gene_number_1wk
+
+
+df_1wk$Group <- factor(df_1wk$Group, levels = fileList_1wk$name[1:4])
+
+df_1wk$Hist <- factor(df_1wk$Hist)
+
+df_1wk$`Fold change (1wk/NPC)` <- as.numeric(df_1wk$`Fold change (1wk/NPC)`)
+
+samplename = paste0(df_1wk$Group, "_", df_1wk$Hist)
+cbind(df_1wk, samplename) -> df_1wk
+
+df_1wk$samplename <- factor(df_1wk$samplename)
+
+
+my_comparisons = list(c(fileList_1wk$name[1], fileList_1wk$name[2]),
+                      c(fileList_1wk$name[1], fileList_1wk$name[3]),
+                      c(fileList_1wk$name[1], fileList_1wk$name[4]))
+
+# Original
+ggplot(df_1wk, aes(x=Group, y=`Fold change (1wk/NPC)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  ylim(0, 10) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"
+                             )) +
+  geom_signif(data=df_1wk,
+              stat = "signif",
+              comparisons = my_comparisons,
+              map_signif_level = T,
+              y_position = c(5, 6, 7),
+              tip_length = 0.05) +
+  stat_summary(fun.data = fun_median, geom="text", vjust=-1, size = 3)
+  #stat_summary(fun.data = fun_quantile, geom="text", hjust=3, size = 2)
+
+ggsave(paste0(outPath, filename_1wk, "_TPM_gene_exp_label.pdf"),
+       width = 25, height = 20, units = "cm")
+
+
+# With pvalue
+pairwise.wilcox.test(df_1wk$`Fold change (1wk/NPC)`, df_1wk$Group, p.adjust.method="BH") -> test
+  
+p_values <- sapply(my_comparisons, function(x) {
+  raw_p <- test$p.value[x[2], x[1]]
+  formatted <- format.pval(raw_p,
+                           digits = 4,
+                           eps = 1e-10000)
+  return(formatted)
+})
+
+ggplot(df_1wk, aes(x=Group, y=`Fold change (1wk/NPC)`, fill = Group)) +
+  geom_boxplot(width=0.5, color="black", alpha=1, outlier.shape = NA) +
+  ylim(0, 10) +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"
+                             )) +
+  geom_signif(data=df_1wk,
+              comparisons = my_comparisons,
+              annotations = p_values,
+              y_position = c(5, 6, 7),
+              tip_length = 0.05) +
+  stat_summary(fun.data = fun_median, geom="text", vjust=-1, size = 3)
+  #stat_summary(fun.data = fun_quantile, geom="text", hjust=3, size = 2)
+
+ggsave(paste0(outPath, filename_1wk, "_TPM_gene_exp_pval.pdf"),
+       width = 25, height = 20, units = "cm")
+
+#### Gene numbers #####
+
+gene_number_1wk$Group <- factor(gene_number_1wk$Group, levels = fileList_1wk$name[1:4])
+gene_number_1wk$`Gene Numbers` <- as.numeric(gene_number_1wk$`Gene Numbers`)
+gene_number_1wk$Hist <- factor(gene_number_1wk$Hist)
+
+ggplot(gene_number_1wk, aes(x=Group, y=`Gene Numbers`, fill = Group)) +
+  geom_bar(stat = "identity", position=position_dodge(), linewidth = 0.5, colour = "black") +
+  theme_classic() +
+  geom_text(aes(label=`Gene Numbers`), vjust=-0.5, color="black",
+            position = position_dodge(0.9), size=2)+
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        plot.margin = unit(c(1,1,1,3), "cm")) +
+  scale_fill_manual(values=c("white",
+                             "#28627d",
+                             "#4a7dbb",
+                             "#32a8de",
+                             "#c3c1c7",
+                             "#edb356"
+                             ))
+
+ggsave(paste0(outPath, filename_1wk, "_gene_number.pdf"),
+       width = 20, height = 15, units = "cm")
+
+```
+
+
+# Alluvial plot
+```{bash Calculate LAD non-LAD and LAD-changing regions genomic size from NPC to iN}
+WORKINGDIR=/nfs/serena/bed/labshared/Biv_genes_es/Biv_gene_iN
+mkdir /nfs/serena/genomecoverage/Biv_gene_iN
+
+for i in $(find ${WORKINGDIR}/domain -type f | grep "1wk_" | grep -v "CZ")
+do
+
+bedtools genomecov -i ${i} -g /nfs/serena/genomes/chr_size/hg38.chrom.sizes_noalt > /nfs/serena/genomecoverage/Biv_gene_iN/$(basename ${i} | rev | cut -c 5- | rev).txt
+
+done
+
+for sample in NPC iN-1wk
+do
+for i in $(find ${WORKINGDIR}/domain -type f | grep ${sample} | grep -v "CZ" )
+do
+
+bedtools genomecov -i ${i} -g /nfs/serena/genomes/chr_size/hg38.chrom.sizes_noalt > /nfs/serena/genomecoverage/Biv_gene_iN/$(basename ${i} | rev | cut -c 5- | rev).txt
+
+done
+done
+
+
+```
+
+## Figure 4e
+```{r Alluvial plot}
+######## Alluvial plot ########
+sourcePath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/GW_sajad/Biv_genes_iN_new/")
+outPath = ("~/UCSF BMS/Rotations/Lim lab/Bioinformatics/GO-CaT rotation R/240108_sajad/")
+
+library("ggalluvial")
+
+
+
+NPC_iN <- data.frame(
+  size = c(1242690000,
+           157350000,
+           413970000,
+           1273890000,
+           1242690000,
+           157350000,
+           413970000,
+           1273890000)/1e6,
+  sample = c("NPC",
+             "NPC",
+             "NPC",
+             "NPC",
+             "iN",
+             "iN",
+             "iN",
+             "iN"),
+  LAD_state = c("LAD",
+               "LAD",
+               "non-LAD",
+               "non-LAD",
+               "LAD",
+               "non-LAD",
+               "LAD",
+               "non-LAD"),
+  subject = c(1,
+              2,
+              3,
+              4,
+              1,
+              2,
+              3,
+              4)
+)
+
+NPC_iN$LAD_state <- factor(NPC_iN$LAD_state, levels = c("non-LAD", "LAD"))
+NPC_iN$sample <- factor(NPC_iN$sample, levels = c("NPC", "iN"))
+
+
+ggplot(NPC_iN,
+       aes(x = sample, stratum = LAD_state, alluvium = subject,
+           y = size,
+           fill = LAD_state, label = LAD_state)) +
+  scale_x_discrete(expand = c(.2, 2)) +
+  xlab("Sample") +
+  ylab("Size (Mb)") +
+  geom_flow() +
+  geom_stratum() +
+  scale_fill_manual(values = c("lightgray", "#7e9ece")) +
+  #geom_text(stat = "stratum", aes(label = after_stat(stratum))) +
+  #geom_text(stat = "flow", aes(label = size), nudge_x = 0.35, size = 3) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  ggtitle("NPC-iN_LAD_change")
+
+ggsave(paste0(outPath, "Allu_NPC-iN_LAD.pdf"),
+       width = 8,
+       height = 5)
+
+
+```
+
